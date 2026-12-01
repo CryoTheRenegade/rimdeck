@@ -265,7 +265,7 @@ impl Gui {
         .spacing(8);
         let rows = s.git_items.iter().map(|item| {
             let status = match (&item.error, item.behind) {
-                _ if item.is_detached() => "detached HEAD, switch to a branch to pull".into(),
+                _ if item.is_detached() => "detached, switch to a branch to pull".into(),
                 (Some(e), _) => e.clone(),
                 (None, Some(0)) => "up to date".into(),
                 (None, Some(n)) => format!("{n} commit(s) behind"),
@@ -276,7 +276,7 @@ impl Gui {
                 item.origin, item.branch, item.short_sha
             ))
             .size(12)
-            .color(if item.has_update() || item.error.is_some() || item.is_detached() {
+            .color(if item.has_update() || item.error.is_some() {
                 WARN_COLOR
             } else {
                 DIM_COLOR

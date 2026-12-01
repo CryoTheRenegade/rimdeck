@@ -576,7 +576,7 @@ fn draw_settings(frame: &mut Frame, app: &App) {
             "Settings",
             Style::default().fg(VERDIGRIS).add_modifier(Modifier::BOLD),
         )),
-        Line::from("Up/Down select  Enter edit/cycle  s save  Esc back"),
+        Line::from("Up/Down select  Enter edit/cycle  s save  Esc cancel"),
         Line::from(INSTANCE_HINT),
         Line::from(""),
     ];
@@ -849,7 +849,7 @@ fn draw_updates(frame: &mut Frame, app: &mut App) {
             Span::styled(" update all  ", LABEL_STYLE),
             Span::styled("o", KEY_STYLE),
             Span::styled(" open in Steam  ", LABEL_STYLE),
-            Span::styled("X X", KEY_STYLE),
+            Span::styled("X y", KEY_STYLE),
             Span::styled(" unsubscribe  ", LABEL_STYLE),
             Span::styled("Esc", KEY_STYLE),
             Span::styled(" close", LABEL_STYLE),
@@ -1022,7 +1022,7 @@ fn draw_github(frame: &mut Frame, app: &mut App) {
         Line::from(if editing {
             "Type owner/repo  Enter install+enable  Esc list/close"
         } else {
-            "j/k move  Enter/u update  c check  a auto  X delete  / install  Esc close"
+            "j/k move  Enter/u update  c check  a auto  X y delete  / install  Esc close"
         }),
         Line::from("Token optional in path settings (p); raises the unauthenticated rate limit."),
     ];
@@ -1129,7 +1129,7 @@ fn draw_git(frame: &mut Frame, app: &mut App) {
         Line::from(if editing {
             "Paste clone URL  Enter clone+enable  Esc list/close"
         } else {
-            "j/k move  Enter/u pull  c check  A pull updates  X delete  / clone  Esc close"
+            "j/k move  Enter/u pull  c check  A pull updates  X y delete  / clone  Esc close"
         }),
         Line::from("HEAD clones via git. GitHub release zips stay on h. Needs git on PATH."),
     ];
@@ -1261,17 +1261,19 @@ rimdeck — RimSort-style RimWorld mod manager
   U               Workshop updates: check, update, open in Steam, switch backend
   W               open the selected mod's Workshop page in Steam
   P               packs: track Workshop collections (modpacks) and sync added mods
-  X X             unsubscribe from the selected mod (Steam app backend)
+  X then y        unsubscribe from the selected mod (Steam app backend)
   u               SteamCMD, GitHub, or git pull selected mod
   t / b           user loadTop / loadBottom (saved)
   R               user loadAfter / loadBefore rule for selected mod
-  r               rescan mods
+  r               rescan mods (y confirms discarding unsaved changes)
   p               path / database / SteamCMD / API keys
   mouse wheel     slow for 1–2 clicks, faster if you keep scrolling
   click           select a mod
   [ ]             scroll issues
   ?               this help
-  q               quit
+  q               quit (y confirms when there are unsaved changes)
+  Esc             clear the search filter
+  y               confirm the last risky key (quit, launch, rescan, unsubscribe, delete)
 
 Esc to close.
 ";

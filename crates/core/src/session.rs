@@ -101,6 +101,8 @@ pub struct Session {
     sync_after_check: Vec<String>,
     /// Paths the current mod list was scanned from; Save is refused if settings moved away.
     loaded_paths: Option<ScanPaths>,
+    /// Instance whose ModsConfig the mod list came from; a switch must not carry edits over.
+    loaded_instance: String,
     pending_git: Vec<GitJob>,
 }
 
@@ -283,6 +285,7 @@ impl Session {
             github_auto_after_check: false,
             git_rx: None,
             loaded_paths: None,
+            loaded_instance: String::new(),
             pending_git: Vec::new(),
         }
     }
@@ -423,6 +426,7 @@ impl Session {
         self.user_rules = data.user_rules;
         self.steam_db = data.steam_db;
         self.loaded_paths = Some(data.paths.clone());
+        self.loaded_instance = self.settings.instance_name().to_string();
         self.mod_index = self
             .mods
             .iter()
@@ -758,8 +762,10 @@ impl Session {
     pub fn save_settings(&mut self) -> bool {
         match self.settings.save() {
             Ok(path) => {
-                // Same folders: keep unsaved load-order edits. New folders or instance: start fresh.
-                if self.loaded_paths == Some(scan_paths(&self.settings)) {
+                // Same folders and instance: keep unsaved load-order edits. Otherwise start fresh.
+                if self.loaded_paths == Some(scan_paths(&self.settings))
+                    && self.loaded_instance == self.settings.instance_name()
+                {
                     self.rescan();
                 } else {
                     self.reload();
@@ -1133,10 +1139,16 @@ impl Session {
     /// Update one mod from wherever it came from: GitHub release, git clone, or SteamCMD.
     /// Whether `update_mod` has a source to update from (GitHub, git clone or Workshop).
     pub fn can_update(&self, path: &Path) -> bool {
+        // git_pull refuses detached clones, so they have nothing to update from either.
+        let detached = self
+            .git_items
+            .iter()
+            .any(|i| i.path == path && i.is_detached());
         self.github_mods.by_path(path).is_some()
-            || self
-                .mod_ref(path)
-                .is_some_and(|m| m.source == ModSource::Local && gitmod::is_git_repo(&m.path))
+            || (!detached
+                && self.mod_ref(path).is_some_and(|m| {
+                    m.source == ModSource::Local && gitmod::is_git_repo(&m.path)
+                }))
             || self.published_file_id(path).is_some()
     }
 

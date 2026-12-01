@@ -91,14 +91,18 @@ pub struct App {
     pub active_state: ListState,
     pub search: String,
     pub should_quit: bool,
-    /// `r` was pressed once with unsaved edits; the next `r` discards them.
+    // Risky keys arm and `y` confirms. Never the same key twice: on Windows a held key
+    // arrives as repeated presses, so it would confirm itself.
+    /// `r` was pressed with unsaved edits; `y` discards them.
     confirm_refresh: bool,
-    /// `q` (or Ctrl+C) was pressed with unsaved edits; the next one quits anyway.
+    /// `q` (or Ctrl+C) was pressed with unsaved edits; `y` quits anyway.
     confirm_quit: bool,
-    /// `g` was pressed with unsaved edits; the next `g` launches the saved order.
+    /// `g` was pressed with unsaved edits; `y` launches the saved order.
     confirm_launch: bool,
-    /// GitHub/Git mod folder armed by a first `X`; a second `X` on the same row deletes it.
+    /// GitHub/Git mod folder armed by `X`; `y` deletes it.
     confirm_delete: Option<PathBuf>,
+    /// Settings as they were when the settings screen opened; Esc restores them.
+    settings_backup: Option<rimdeck_core::settings::Settings>,
     /// The mod the info pane was last scrolled for; a new selection starts at the top.
     info_path: Option<PathBuf>,
     pub warning_scroll: u16,
@@ -125,7 +129,7 @@ pub struct App {
     pub updates_state: ListState,
     pub packs_selected: usize,
     pub packs_state: ListState,
-    /// Workshop ID armed by a first `X`; a second `X` on the same mod unsubscribes.
+    /// Workshop ID armed by `X`; `y` unsubscribes it.
     confirm_unsubscribe: Option<String>,
     pub github_query: String,
     pub github_selected: usize,
@@ -175,7 +179,7 @@ impl App {
         }
         Self {
             session,
-            // Once, for a new user; later launches note it in the status bar instead.
+            // Only for a new user; the notice is about preview quality, not worth a stop every launch.
             screen: if first_run {
                 Screen::ImageWarning
             } else {
@@ -195,6 +199,7 @@ impl App {
             confirm_quit: false,
             confirm_launch: false,
             confirm_delete: None,
+            settings_backup: None,
             info_path: None,
             warning_scroll: 0,
             info_scroll: 0,
@@ -509,11 +514,11 @@ impl App {
         self.session.set_user_order_rule(&pid, other, before, on);
     }
 
-    fn quit(&mut self, armed: bool) {
-        if self.session.dirty && !armed {
+    fn quit(&mut self) {
+        if self.session.dirty {
             self.confirm_quit = true;
             self.session.status =
-                "Unsaved changes: press q again to quit without saving, or w to save".into();
+                "Unsaved changes: press y to quit without saving, or w to save".into();
         } else {
             self.should_quit = true;
         }
@@ -629,27 +634,21 @@ impl App {
         }
     }
 
-    fn uninstall_github_selected(&mut self, armed: Option<PathBuf>) {
-        let Some(p) = self.selected_github_path() else {
-            self.session.status = "GitHub: no tracked mod selected".into();
-            return;
-        };
-        if !self.delete_confirmed(p.clone(), armed) {
-            return;
-        }
-        self.session.github_uninstall(&p);
+    fn uninstall_github(&mut self, path: &Path) {
+        self.session.github_uninstall(path);
         let len = self.session.github_mods.mods.len();
         clamp_list(&mut self.github_selected, &mut self.github_state, len);
     }
 
-    /// True on the second `X` for the same folder; the first one arms it and says what will happen.
-    fn delete_confirmed(&mut self, path: PathBuf, armed: Option<PathBuf>) -> bool {
-        if armed.as_ref() == Some(&path) {
-            return true;
+    /// `X`: arm deleting `path` and say what `y` will do.
+    fn arm_delete(&mut self, path: Option<PathBuf>, what: &str) {
+        match path {
+            Some(p) => {
+                self.session.status = format!("Press y to delete {} from disk", p.display());
+                self.confirm_delete = Some(p);
+            }
+            None => self.session.status = format!("No {what} selected"),
         }
-        self.session.status = format!("Press X again to delete {} from disk", path.display());
-        self.confirm_delete = Some(path);
-        false
     }
 
     // ---- git overlay ------------------------------------------------------
@@ -701,21 +700,15 @@ impl App {
         self.session.git_pull_updates();
     }
 
-    fn uninstall_git_selected(&mut self, armed: Option<PathBuf>) {
-        let Some(p) = self.selected_git_item().map(|i| i.path.clone()) else {
-            self.session.status = "Git: no cloned mod selected".into();
-            return;
-        };
-        if !self.delete_confirmed(p.clone(), armed) {
-            return;
-        }
-        self.session.git_uninstall(&p);
+    fn uninstall_git(&mut self, path: &Path) {
+        self.session.git_uninstall(path);
         let len = self.session.git_items.len();
         clamp_list(&mut self.git_selected, &mut self.git_state, len);
     }
 
     fn save_settings(&mut self) {
         if self.session.save_settings() {
+            self.settings_backup = None;
             self.screen = Screen::Main;
         }
     }
@@ -989,6 +982,10 @@ impl App {
     fn handle_settings_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
+                // Leaving without saving drops the edits, as the GUI's Cancel does.
+                if let Some(saved) = self.settings_backup.take() {
+                    self.session.settings = saved;
+                }
                 self.screen = Screen::Main;
             }
             KeyCode::Char('s') => self.save_settings(),
@@ -1019,13 +1016,26 @@ impl App {
             match key.code {
                 KeyCode::Char('j') => self.reorder_active(1),
                 KeyCode::Char('k') => self.reorder_active(-1),
-                KeyCode::Char('c') => self.quit(quit_armed),
+                KeyCode::Char('c') => self.quit(),
                 _ => {}
             }
             return;
         }
         match key.code {
-            KeyCode::Char('q') => self.quit(quit_armed),
+            KeyCode::Char('q') => self.quit(),
+            KeyCode::Char('y') if quit_armed => self.should_quit = true,
+            KeyCode::Char('y') if launch_armed => self.launch_rimworld(),
+            KeyCode::Char('y') if refresh_armed => self.reload(),
+            KeyCode::Char('y') => {
+                if let Some(id) = unsubscribe_armed {
+                    self.session.unsubscribe_workshop(vec![id]);
+                }
+            }
+            // After Enter ends a search the filter stays; Esc brings the full lists back.
+            KeyCode::Esc if !self.search.is_empty() => {
+                self.search.clear();
+                self.clamp_selection();
+            }
             KeyCode::Tab => {
                 self.pane = match self.pane {
                     Pane::Inactive => Pane::Active,
@@ -1045,11 +1055,10 @@ impl App {
             KeyCode::Char('w') => self.save_mods_config(),
             KeyCode::Char('l') | KeyCode::Char('i') => self.start_import(),
             KeyCode::Char('e') => self.start_export(),
-            KeyCode::Char('g') if self.session.dirty && !launch_armed => {
+            KeyCode::Char('g') if self.session.dirty => {
                 self.confirm_launch = true;
                 self.session.status =
-                    "Unsaved changes: press g again to run the saved load order, or w to save first"
-                        .into();
+                    "Unsaved changes: press y to run the saved load order, or w to save first".into();
             }
             KeyCode::Char('g') => self.launch_rimworld(),
             KeyCode::Char('t') => self.toggle_user_load_top(),
@@ -1077,15 +1086,16 @@ impl App {
                 let target = self
                     .selected_mod()
                     .and_then(|m| Some((m.published_file_id.clone()?, m.name.clone())));
-                self.unsubscribe_key(target, unsubscribe_armed);
+                self.unsubscribe_key(target);
             }
             KeyCode::Char('u') => self.update_selected_mod(),
-            KeyCode::Char('r') if self.session.dirty && !refresh_armed => {
+            KeyCode::Char('r') if self.session.dirty => {
                 self.confirm_refresh = true;
-                self.session.status = "Unsaved changes: press r again to discard them".into();
+                self.session.status = "Unsaved changes: press y to discard them".into();
             }
             KeyCode::Char('r') => self.reload(),
             KeyCode::Char('p') => {
+                self.settings_backup = Some(self.session.settings.clone());
                 self.screen = Screen::Settings;
             }
             KeyCode::Char('?') => {
@@ -1228,19 +1238,17 @@ impl App {
         Some((u.published_file_id.clone(), u.name.clone()))
     }
 
-    /// `X` twice on the same mod unsubscribes it (Steam app backend; Steam deletes the files).
-    fn unsubscribe_key(&mut self, target: Option<(String, String)>, armed: Option<String>) {
+    /// `X` arms unsubscribing (Steam app backend; Steam deletes the files); `y` confirms.
+    fn unsubscribe_key(&mut self, target: Option<(String, String)>) {
         let Some((id, name)) = target else {
             self.session.status = "Selected mod is not from the Workshop".into();
             return;
         };
         if self.session.settings.steam_backend != rimdeck_core::settings::SteamBackend::Steamworks {
             self.session.unsubscribe_workshop(vec![id]); // explains the backend requirement
-        } else if armed.as_deref() == Some(id.as_str()) {
-            self.session.unsubscribe_workshop(vec![id]);
         } else {
             self.session.status =
-                format!("Press X again to unsubscribe from {name} (Steam removes its files)");
+                format!("Press y to unsubscribe from {name} (Steam removes its files)");
             self.confirm_unsubscribe = Some(id);
         }
     }
@@ -1322,7 +1330,12 @@ impl App {
             }
             KeyCode::Char('X') => {
                 let target = self.selected_update();
-                self.unsubscribe_key(target, unsubscribe_armed);
+                self.unsubscribe_key(target);
+            }
+            KeyCode::Char('y') => {
+                if let Some(id) = unsubscribe_armed {
+                    self.session.unsubscribe_workshop(vec![id]);
+                }
             }
             _ => {}
         }
@@ -1343,7 +1356,15 @@ impl App {
             KeyCode::Enter | KeyCode::Char('u') => self.start_github_update_selected(),
             KeyCode::Char('c') => self.start_github_check(true),
             KeyCode::Char('a') => self.toggle_github_auto_update(),
-            KeyCode::Char('X') => self.uninstall_github_selected(delete_armed),
+            KeyCode::Char('X') => {
+                let path = self.selected_github_path();
+                self.arm_delete(path, "tracked GitHub mod");
+            }
+            KeyCode::Char('y') => {
+                if let Some(p) = delete_armed {
+                    self.uninstall_github(&p);
+                }
+            }
             _ => {}
         }
     }
@@ -1435,7 +1456,15 @@ impl App {
             KeyCode::Enter | KeyCode::Char('u') => self.start_git_pull_selected(),
             KeyCode::Char('c') => self.start_git_check(),
             KeyCode::Char('A') => self.start_git_pull_updates(),
-            KeyCode::Char('X') => self.uninstall_git_selected(delete_armed),
+            KeyCode::Char('X') => {
+                let path = self.selected_git_item().map(|i| i.path.clone());
+                self.arm_delete(path, "cloned mod");
+            }
+            KeyCode::Char('y') => {
+                if let Some(p) = delete_armed {
+                    self.uninstall_git(&p);
+                }
+            }
             _ => {}
         }
     }

@@ -25,6 +25,7 @@ use rimdeck_core::settings::{Settings, SettingsField, SortMode, SteamBackend};
 
 const INACTIVE_LIST: &str = "inactive-list";
 const ACTIVE_LIST: &str = "active-list";
+const INFO_PANEL: &str = "info-panel";
 
 fn main() -> iced::Result {
     session::init_tracing();
@@ -42,7 +43,7 @@ fn main() -> iced::Result {
             min_size: Some(iced::Size::new(1000.0, 540.0)),
             // Rendered from assets/icon.svg; lives in this crate so the published package has it.
             icon: iced::window::icon::from_file_data(include_bytes!("../icon-256.png"), None).ok(),
-            // Closing asks first when the load order has unsaved edits (Message::CloseRequested).
+            // Closing asks to save first when the load order has unsaved edits (CloseRequested).
             exit_on_close_request: false,
             ..Default::default()
         })
@@ -96,8 +97,8 @@ struct Gui {
     confirm_clear: bool,
     /// Run game was pressed with unsaved edits; the next press launches the saved order.
     confirm_launch: bool,
-    /// The window was closed with unsaved edits; closing again discards them.
-    confirm_close: bool,
+    /// The save-before-closing dialog is open; further close clicks wait for it.
+    close_asking: bool,
 }
 
 /// Keyboard shortcuts on the Mods tab.
@@ -145,6 +146,8 @@ fn key_cmd(event: keyboard::Event) -> Option<KeyCmd> {
 enum Message {
     Tick,
     CloseRequested(iced::window::Id),
+    /// Answer to the save-before-closing dialog: Some(true) save, Some(false) discard, None stay.
+    CloseAnswer(iced::window::Id, Option<bool>),
     Key(KeyCmd),
     /// Enter in a mod search box: select the first match (`true` = active list).
     SearchSubmit(bool),
@@ -299,7 +302,7 @@ impl Gui {
             tools_open: false,
             confirm_clear: false,
             confirm_launch: false,
-            confirm_close: false,
+            close_asking: false,
         };
         if view == View::Settings {
             gui.open_settings();
@@ -339,6 +342,19 @@ impl Gui {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let before = self.selected.clone();
+        let task = self.handle(message);
+        if self.selected == before {
+            return task;
+        }
+        // A newly selected mod's details start at the top, where its name and actions are.
+        Task::batch([
+            task,
+            operation::snap_to(INFO_PANEL, RelativeOffset::START),
+        ])
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         // Any other action disarms the two-press confirmations.
         if !matches!(message, Message::Refresh | Message::Tick) {
             self.confirm_refresh = false;
@@ -349,19 +365,45 @@ impl Gui {
         if !matches!(message, Message::Launch | Message::Tick) {
             self.confirm_launch = false;
         }
-        if !matches!(message, Message::CloseRequested(_) | Message::Tick) {
-            self.confirm_close = false;
-        }
         match message {
-            Message::CloseRequested(id) => {
-                if self.session.dirty && !self.confirm_close {
-                    self.confirm_close = true;
-                    self.session.status =
-                        "Unsaved load order: close the window again to discard it, or Save first"
-                            .into();
-                    Task::none()
-                } else {
-                    iced::window::close(id)
+            Message::CloseRequested(_) if self.close_asking => Task::none(),
+            Message::CloseRequested(id) if self.session.dirty => {
+                self.close_asking = true;
+                // Plain Yes/No/Cancel: on Windows rfd drops custom button labels without an extra feature.
+                let dialog = rfd::AsyncMessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title("rimdeck")
+                    .set_description(
+                        "Save your load order changes before closing?\n\nYes saves ModsConfig.xml. No closes without saving.",
+                    )
+                    .set_buttons(rfd::MessageButtons::YesNoCancel)
+                    .show();
+                Task::perform(dialog, move |answer| {
+                    Message::CloseAnswer(
+                        id,
+                        match answer {
+                            rfd::MessageDialogResult::Yes => Some(true),
+                            rfd::MessageDialogResult::No => Some(false),
+                            _ => None,
+                        },
+                    )
+                })
+            }
+            Message::CloseRequested(id) => iced::window::close(id),
+            Message::CloseAnswer(id, answer) => {
+                self.close_asking = false;
+                match answer {
+                    Some(true) => {
+                        self.session.save_mods_config();
+                        // A failed save keeps the window open; its error is in the status bar.
+                        if self.session.dirty {
+                            Task::none()
+                        } else {
+                            iced::window::close(id)
+                        }
+                    }
+                    Some(false) => iced::window::close(id),
+                    None => Task::none(),
                 }
             }
             Message::ImportList => Task::perform(
@@ -386,11 +428,7 @@ impl Gui {
                 match cmd {
                     KeyCmd::Step(delta) => self.step(delta),
                     KeyCmd::Move(delta) => self.apply(Message::MoveSelected(delta)),
-                    KeyCmd::Toggle => {
-                        if let Some(p) = self.selected.clone() {
-                            self.apply(Message::Toggle(p));
-                        }
-                    }
+                    KeyCmd::Toggle => self.toggle_and_advance(),
                     KeyCmd::Save => self.apply(Message::Save),
                 }
                 self.reveal()
@@ -418,7 +456,11 @@ impl Gui {
                 if let Some(p) = first {
                     self.select(p);
                 }
-                self.reveal()
+                // Leave the box so the next Enter toggles the selection instead of resubmitting.
+                Task::batch([
+                    self.reveal(),
+                    operation::focus(iced::widget::Id::unique()),
+                ])
             }
             other => {
                 let reveal = matches!(other, Message::MoveSelected(_));
@@ -439,6 +481,25 @@ impl Gui {
             s.filtered_active(&self.active_search)
         } else {
             s.filtered_inactive(&self.inactive_search)
+        }
+    }
+
+    /// Enter: toggle the selected mod and select its neighbour in the same list, so Enter can
+    /// work down a run of mods instead of following each one to the other list.
+    fn toggle_and_advance(&mut self) {
+        let Some(p) = self.selected.clone() else {
+            return;
+        };
+        let list = self.visible(self.session.is_active(&p));
+        let next = list.iter().position(|x| *x == p).and_then(|i| {
+            list.get(i + 1)
+                .or_else(|| i.checked_sub(1).and_then(|j| list.get(j)))
+                .cloned()
+        });
+        self.session.toggle(&p);
+        match next {
+            Some(n) => self.select(n),
+            None => self.selected = None,
         }
     }
 
@@ -528,21 +589,8 @@ impl Gui {
             Message::ImportPicked(None) | Message::ExportPicked(None) => {}
             Message::Select(p) => self.select(p),
             Message::Toggle(p) => {
-                // Keep the selection in the list it was in, so Enter can toggle neighbours in a row.
-                let was_active = s.is_active(&p);
-                let list = self.visible(was_active);
-                let next = list.iter().position(|x| *x == p).and_then(|i| {
-                    list.get(i + 1)
-                        .or_else(|| i.checked_sub(1).and_then(|j| list.get(j)))
-                        .cloned()
-                });
-                self.session.toggle(&p);
-                if self.selected.as_ref() == Some(&p) {
-                    match next {
-                        Some(n) => self.select(n),
-                        None => self.selected = None,
-                    }
-                }
+                s.toggle(&p);
+                self.select(p);
             }
             Message::InactiveSearch(q) => self.inactive_search = q,
             Message::ActiveSearch(q) => self.active_search = q,
@@ -740,7 +788,7 @@ impl Gui {
                 } else {
                     "Run game"
                 },
-                150.0,
+                160.0,
             )
             .on_press(Message::Launch)
             .style(if self.confirm_launch {
@@ -1047,7 +1095,7 @@ impl Gui {
                 .push(rule::horizontal(1))
                 .push(text(&m.description).size(14));
         }
-        container(scrollable(col))
+        container(scrollable(col).id(INFO_PANEL))
             .style(theme::panel)
             .height(Length::Fill)
             .width(Length::Fill)
@@ -1118,18 +1166,21 @@ impl Gui {
                 );
             }
         }
+        // Stacked: beside two buttons the box is a few characters wide in a narrow panel.
         col.push(
-            row![
+            column![
                 text_input("Another mod's packageId", &self.rule_input)
                     .on_input(Message::RuleInput)
                     .on_submit(Message::RuleAdd { before: false })
                     .padding(5)
                     .size(13),
-                small_button("Load after it", Some(Message::RuleAdd { before: false })),
-                small_button("Load before it", Some(Message::RuleAdd { before: true })),
+                row![
+                    small_button("Load after it", Some(Message::RuleAdd { before: false })),
+                    small_button("Load before it", Some(Message::RuleAdd { before: true })),
+                ]
+                .spacing(6),
             ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+            .spacing(6),
         )
         .into()
     }

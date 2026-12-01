@@ -455,10 +455,13 @@ fn mask_api_key(key: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if trimmed.len() <= 4 {
+    // Characters, not bytes: slicing a pasted non-ASCII value by bytes would panic.
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= 4 {
         return "****".into();
     }
-    format!("****{}", &trimmed[trimmed.len() - 4..])
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("****{tail}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -569,6 +572,8 @@ mod tests {
         assert_eq!(mask_api_key(""), "");
         assert_eq!(mask_api_key("abcd"), "****");
         assert_eq!(mask_api_key("1234567890abcdef"), "****cdef");
+        assert_eq!(mask_api_key("🔑abc"), "****");
+        assert_eq!(mask_api_key("🔑abcdé"), "****bcdé");
     }
 
     #[test]

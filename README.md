@@ -65,7 +65,7 @@ cargo test --workspace
 
 Click a mod to see its details; double-click it (or use Activate/Deactivate) to move it between lists. The load order is numbered by position; a brick ● marks a mod with an error and an ochre ▲ one with a warning, in both frontends. Click a problem in the bottom panel to jump to its mod.
 
-Keyboard: ↑/↓ select (PageUp/PageDown jump 20, Home/End to the ends), Ctrl+↑/↓ move the selected active mod (Ctrl+PageUp/PageDown/Home/End for bigger moves), Enter activates/deactivates, Ctrl+S saves. Closing the window or Run game with unsaved changes asks for a second press. Enter in a search box selects the first match. Build Steam DB adds installed Workshop mods to `steamDB.json`.
+Keyboard: ↑/↓ select (PageUp/PageDown jump 20, Home/End to the ends), Ctrl+↑/↓ move the selected active mod (Ctrl+PageUp/PageDown/Home/End for bigger moves), Enter activates/deactivates, Ctrl+S saves. Closing the window with unsaved changes asks whether to save; Run game asks for a second press. Enter in a search box selects the first match. Build Steam DB adds installed Workshop mods to `steamDB.json`.
 
 ## TUI keybindings
 
@@ -81,7 +81,7 @@ Keyboard: ↑/↓ select (PageUp/PageDown jump 20, Home/End to the ends), Ctrl+�
 | `w` | Write `ModsConfig.xml` |
 | `l` | Load a ModsConfig-shaped XML list (file explorer) |
 | `e` | Export a ModsConfig-shaped XML list |
-| `g` | Launch RimWorld (`RimWorldWin64.exe`, else `steam://run/294100`); with unsaved changes, press twice to run the saved order |
+| `g` | Launch RimWorld (`RimWorldWin64.exe`, else `steam://run/294100`); with unsaved changes, `y` confirms running the saved order |
 | `d` | Download/update community rules and Steam DB from configured URLs |
 | `D` | Build DB: merge installed Workshop mods into `steamDB.json` |
 | `o` / `O` | Optimize active mods' textures to DDS / delete those DDS files |
@@ -91,14 +91,14 @@ Keyboard: ↑/↓ select (PageUp/PageDown jump 20, Home/End to the ends), Ctrl+�
 | `U` | Workshop updates: check, update one/all, open in Steam, switch backend (`b`) |
 | `W` | Open the selected mod's Workshop page in Steam |
 | `P` | Packs: track Workshop collections (modpacks), check, sync added mods |
-| `X` `X` | Unsubscribe from the selected mod (Steam app backend) |
+| `X` then `y` | Unsubscribe from the selected mod (Steam app backend) |
 | `u` | SteamCMD, GitHub release, or git pull for the selected mod |
 | `t` / `b` | Toggle user `loadTop` / `loadBottom` for the selected mod |
 | `R` | User `loadAfter` / `loadBefore` rule for the selected mod (`a <id>`, `b <id>`, `-a`/`-b` to remove) |
-| `r` | Rescan (press twice to discard unsaved changes) |
+| `r` | Rescan (`y` confirms discarding unsaved changes) |
 | `p` | Path, database, SteamCMD, Steam API key, and GitHub token settings |
 | `?` | Help |
-| `q` | Quit (twice with unsaved changes) |
+| `q` | Quit (`y` confirms when there are unsaved changes) |
 
 Databases are **not** shipped in this repo. Press `d` to fetch RimSort's community rules and Steam Workshop DB into `%APPDATA%\rimdeck\rimdeck\config\` (or the platform config dir). Missing files are also fetched on startup. Default URLs are GitHub zip archives; change them in path settings.
 
@@ -113,13 +113,13 @@ Workshop search (`n`) uses the Steam WebAPI. Put a key in settings or the `STEAM
 
 **Packs** (Updates tab, `P` in the TUI) keep modpacks distributed as Workshop collections complete. Track any number of collections by URL or ID (paste several at once, separated by spaces or commas); nested collections are expanded, so a pack whose main collection links its other parts needs only that one. Check compares the collection with its contents at your last sync: Sync activates installed mods the author added (in pack order) and downloads the rest with the Workshop via backend; mods the author removed are listed, never deactivated. A pack item that is still not installed counts as added on every check, so failed downloads are retried; one that can never install (removed or hidden on the Workshop) stays listed until the author drops it. The first sync of a newly tracked pack treats every item as added, like a collection import. Updates to the pack's mods themselves come from Updates below.
 
-**Updates** (Updates tab, `U` in the TUI) compares each Workshop mod with Steam's public API (no key needed): the installed time comes from Steam's `appworkshop_294100.acf`, falling back to the folder date. Update one, update all, or open the item in Steam (`W` on the main screen). `X` twice unsubscribes the selected mod with the Steam app backend.
+**Updates** (Updates tab, `U` in the TUI) compares each Workshop mod with Steam's public API (no key needed): the installed time comes from Steam's `appworkshop_294100.acf`, falling back to the folder date. Update one, update all, or open the item in Steam (`W` on the main screen). `X` then `y` unsubscribes the selected mod with the Steam app backend.
 
 SteamCMD (`u`, or from workshop results) uses `+workshop_download_item 294100 <id> validate` like RimSort. The executable is auto-detected, overridable in settings, and downloaded into `%APPDATA%\rimdeck\rimdeck\config\steamcmd\` on first use if missing.
 
-GitHub mods (`h`) install release zips into the local Mods folder. Paste `owner/repo` or a `github.com` URL (optional `/releases/tag/v1.2.3`). Tracking is stored in `github_mods.json`; release metadata is cached in `github_releases.json`. A GitHub token in settings (or `GITHUB_TOKEN` / `RIMSORT_GITHUB_TOKEN`) is optional and never written to logs. Enter/u updates the selected tracked mod; `c` checks for updates; `a` toggles auto-update (also runs on startup); `X` twice deletes the mod files and tracking. `u` on the main list updates a GitHub-tracked mod from GitHub instead of SteamCMD.
+GitHub mods (`h`) install release zips into the local Mods folder. Paste `owner/repo` or a `github.com` URL (optional `/releases/tag/v1.2.3`). Tracking is stored in `github_mods.json`; release metadata is cached in `github_releases.json`. A GitHub token in settings (or `GITHUB_TOKEN` / `RIMSORT_GITHUB_TOKEN`) is optional and never written to logs. Enter/u updates the selected tracked mod; `c` checks for updates; `a` toggles auto-update (also runs on startup); `X` then `y` deletes the mod files and tracking. `u` on the main list updates a GitHub-tracked mod from GitHub instead of SteamCMD.
 
-Git mods (`G`) clone and `git pull --ff-only` HEAD, matching RimSort’s “Add from Git” / Git Mod Updater. Any host works (GitHub, GitLab, GitGud, Codeberg/Forgejo, …). GitHub *release zip* tracking stays on `h` and is excluded from this list. Needs `git` on PATH. Overlay: Enter clones+enables; `c` fetches and counts commits behind; Enter/`u` pulls the selection; `A` pulls every repo that is behind; `X` twice deletes the clone. `u` on the main list pulls a local git clone that is not GitHub-release-tracked.
+Git mods (`G`) clone and `git pull --ff-only` HEAD, matching RimSort’s “Add from Git” / Git Mod Updater. Any host works (GitHub, GitLab, GitGud, Codeberg/Forgejo, …). GitHub *release zip* tracking stays on `h` and is excluded from this list. Needs `git` on PATH. Overlay: Enter clones+enables; `c` fetches and counts commits behind; Enter/`u` pulls the selection; `A` pulls every repo that is behind; `X` then `y` deletes the clone. `u` on the main list pulls a local git clone that is not GitHub-release-tracked.
 
 ## Paths
 
