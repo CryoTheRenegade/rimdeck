@@ -1045,7 +1045,8 @@ impl Gui {
                 .padding(6)
                 .size(14),
             container(
-                scrollable(column(rows).padding(SCROLLBAR_GUTTER))
+                // Fill: an empty list would otherwise shrink to the gutter and show as a stripe.
+                scrollable(column(rows).width(Length::Fill).padding(SCROLLBAR_GUTTER))
                     .id(if active { ACTIVE_LIST } else { INACTIVE_LIST })
                     .height(Length::Fill)
             )
@@ -1085,10 +1086,12 @@ impl Gui {
                     .color(theme::DUST)
                     .width(24),
             )
-            .push(text(&m.name).size(14));
+            // One line per mod: wrapped names made rows uneven; the clip below cuts long ones.
+            .push(text(&m.name).size(14).wrapping(iced::widget::text::Wrapping::None));
         // Not a button: a button captures the press, so MouseArea would never see the double-click.
         let row_box = container(line)
             .width(Length::Fill)
+            .clip(true)
             .padding([3, 6])
             .style(if selected {
                 theme::selected_row
