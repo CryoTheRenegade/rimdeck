@@ -127,10 +127,17 @@ impl Gui {
             .spacing(10)
             .padding(12);
         if s.settings.resolved_steam_api_key().is_empty() {
+            // The prerequisite reads as information, the alternatives as help.
             page = page.push(
-                text("Searching by name needs a Steam WebAPI key (add one in Settings). Published file IDs and collection URLs work without one.")
-                    .color(DIM_COLOR)
-                    .size(13),
+                row![
+                    text("Searching by name needs a Steam WebAPI key (add one in Settings).")
+                        .size(13)
+                        .font(theme::MEDIUM),
+                    text("Published file IDs and collection URLs work without one.")
+                        .size(13)
+                        .color(DIM_COLOR),
+                ]
+                .spacing(6),
             );
         }
         let rows = s.workshop_items.iter().map(|item| {
@@ -266,8 +273,10 @@ impl Gui {
         ]
         .spacing(8);
         let rows = s.git_items.iter().map(|item| {
+            // A short label beside Pull; the full error goes under the repo line, where long
+            // git output can wrap without squeezing the mod name.
             let status = match (&item.error, item.behind) {
-                (Some(e), _) => e.clone(),
+                (Some(_), _) => "check failed".into(),
                 (None, Some(0)) => "up to date".into(),
                 (None, Some(n)) => format!("{n} commit(s) behind"),
                 (None, None) => "unchecked".into(),
@@ -297,7 +306,11 @@ impl Gui {
             ]
             .spacing(8)
             .align_y(Alignment::Center);
-            item_row(column![text(&item.name).size(15), info], actions)
+            let mut details = column![text(&item.name).size(15), info];
+            if let Some(e) = &item.error {
+                details = details.push(text(e).size(12).color(WARN_COLOR));
+            }
+            item_row(details, actions)
         });
         column![
             container(clone).max_width(960),

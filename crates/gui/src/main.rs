@@ -1020,6 +1020,8 @@ impl Gui {
             space::horizontal(),
         ]
         .spacing(8)
+        // Same height with or without the Move buttons, so both columns start level.
+        .height(28)
         .align_y(Alignment::Center);
         if active {
             let movable = self
@@ -1411,14 +1413,17 @@ impl Gui {
     fn settings_view(&self) -> Element<'_, Message> {
         let s = &self.session;
         // No page title: the open tab names the page, and every tab starts at the same edge.
-        let mut form = column![
+        let mut form = column![row![
+            text("Instance").size(16).font(theme::SEMIBOLD),
             text(format!(
-                "Instance: a new name creates one, an existing name switches to it, and -name deletes it. Now: {}.",
+                "A new name creates one, an existing name switches to it, -name deletes it. Now: {}.",
                 s.settings.field_display(SettingsField::Instance)
             ))
-            .size(13)
+            .size(12)
             .color(theme::DUST),
         ]
+        .spacing(10)
+        .align_y(Alignment::Center)]
         .spacing(12)
         .padding(12)
         .max_width(820);
@@ -1514,6 +1519,8 @@ impl Gui {
                 .align_y(Alignment::Center),
             );
         }
+        // Room above: Save and Cancel act on the page, not on the Integration group.
+        form = form.push(space::vertical().height(4));
         let mut actions = row![button(if self.confirm_settings {
             "Save and drop load order changes?"
         } else {

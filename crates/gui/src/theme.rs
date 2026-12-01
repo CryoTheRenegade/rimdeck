@@ -180,14 +180,19 @@ pub fn pick(_: &Theme, status: pick_list::Status) -> pick_list::Style {
     }
 }
 
-/// Slim scrollbars: no rail fill, a Rivet thumb that brightens to Dust while in use.
+/// Slim scrollbars: a faint Hull track shows the list's extent even when the thumb of a
+/// 1,600-row list is tiny; the thumb sits between Rivet and Dust and brightens while in use.
 pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    const THUMB: Color = Color::from_rgb8(0x72, 0x7A, 0x7F);
     let mut style = scrollable::default(theme, status);
     let active = !matches!(status, scrollable::Status::Active { .. });
     for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
-        rail.background = None;
-        rail.border = Border::default();
-        rail.scroller.background = if active { DUST } else { RIVET }.into();
+        rail.background = Some(HULL.into());
+        rail.border = Border {
+            radius: 3.0.into(),
+            ..Border::default()
+        };
+        rail.scroller.background = if active { DUST } else { THUMB }.into();
         rail.scroller.border = Border {
             radius: 3.0.into(),
             ..Border::default()
