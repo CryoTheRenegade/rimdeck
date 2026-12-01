@@ -21,6 +21,14 @@ pub fn import_list(path: &Path) -> Result<ModsConfig> {
             format!("file not found: {}", path.display()),
         )));
     }
+    // Any well-formed XML parses as an empty list; only a real mod list may replace the order.
+    let text = fs::read_to_string(path)?;
+    if !text.to_ascii_lowercase().contains("<activemods") {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} is not a mod list (no activeMods)", path.display()),
+        )));
+    }
     read_mods_config(path)
 }
 
@@ -55,6 +63,19 @@ mod tests {
         let loaded = import_list(&written).unwrap();
         assert_eq!(loaded.active_mods, cfg.active_mods);
         assert_eq!(loaded.version, cfg.version);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_rejects_xml_without_active_mods() {
+        let dir = std::env::temp_dir().join(format!("rimdeck-lists-bad-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let about = dir.join("About.xml");
+        fs::write(&about, "<ModMetaData><name>x</name></ModMetaData>").unwrap();
+        assert!(import_list(&about).is_err());
+        let empty = dir.join("empty.xml");
+        fs::write(&empty, "<ModsConfigData><activeMods /></ModsConfigData>").unwrap();
+        assert!(import_list(&empty).unwrap().active_mods.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

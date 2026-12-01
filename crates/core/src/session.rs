@@ -703,6 +703,9 @@ impl Session {
             SortMode::Alphabetical => Ok(sort_active_alphabetical(&self.mods, &self.active_paths)),
         };
         match result {
+            Ok(sorted) if sorted == self.active_paths => {
+                self.status = format!("Already sorted ({})", self.settings.sort_mode.label());
+            }
             Ok(sorted) => {
                 self.active_paths = sorted;
                 let msg = format!("Sorted ({})", self.settings.sort_mode.label());
@@ -749,10 +752,24 @@ impl Session {
     }
 
     pub fn current_list_config(&self) -> ModsConfig {
+        // RimWorld's own convention: `<id>_steam` picks the Workshop copy when a local copy shares
+        // the ID (model::resolve_mod reads it back), so Save/Export keep the chosen copy.
         let active_mods = self
             .active_paths
             .iter()
-            .filter_map(|p| self.mod_ref(p).map(|m| m.package_id.clone()))
+            .filter_map(|p| self.mod_ref(p))
+            .map(|m| {
+                let shadowed = m.source == ModSource::Workshop
+                    && self.mods.iter().any(|o| {
+                        o.source != ModSource::Workshop
+                            && o.package_id.eq_ignore_ascii_case(&m.package_id)
+                    });
+                if shadowed {
+                    format!("{}_steam", m.package_id)
+                } else {
+                    m.package_id.clone()
+                }
+            })
             .collect();
         let known_expansions = self
             .mods
@@ -796,6 +813,11 @@ impl Session {
     }
 
     pub fn export_list(&mut self, path: &Path) {
+        // Same guard as save: before the scan lands the list is empty or another install's.
+        if self.mods.is_empty() || self.loaded_paths != Some(scan_paths(&self.settings)) {
+            self.status = "Not exported: the mod list is still loading".into();
+            return;
+        }
         self.status = match lists::export_list(path, &self.current_list_config()) {
             Ok(written) => format!("Exported {}", written.display()),
             Err(e) => format!("Export failed: {e}"),
@@ -1232,21 +1254,12 @@ impl Session {
     /// Update one mod from wherever it came from: GitHub release, git clone, or SteamCMD.
     /// Whether `update_mod` has a source to update from (GitHub, git clone or Workshop).
     pub fn can_update(&self, path: &Path) -> bool {
-        // Same order as update_mod: a git clone is pulled, never Workshop-updated, and
-        // git_pull refuses detached clones.
-        if self.github_mods.by_path(path).is_some() {
-            return true;
-        }
-        if self
-            .mod_ref(path)
-            .is_some_and(|m| m.source == ModSource::Local && gitmod::is_git_repo(&m.path))
-        {
-            return !self
-                .git_items
-                .iter()
-                .any(|i| i.path == path && i.is_detached());
-        }
-        self.published_file_id(path).is_some()
+        // Same order as update_mod: GitHub release, then git clone, then Workshop ID.
+        self.github_mods.by_path(path).is_some()
+            || self
+                .mod_ref(path)
+                .is_some_and(|m| m.source == ModSource::Local && gitmod::is_git_repo(&m.path))
+            || self.published_file_id(path).is_some()
     }
 
     pub fn update_mod(&mut self, path: &Path) {
@@ -2096,25 +2109,16 @@ impl Session {
     }
 
     pub fn git_check(&mut self) {
-        // Detached checkouts have no branch to compare against; skip them.
-        let paths: Vec<PathBuf> = self
-            .git_items
-            .iter()
-            .filter(|i| !i.is_detached())
-            .map(|i| i.path.clone())
-            .collect();
+        // Detached clones are compared with origin's default branch (gitmod::commits_behind).
+        let paths: Vec<PathBuf> = self.git_items.iter().map(|i| i.path.clone()).collect();
         if paths.is_empty() {
-            self.status = "Git: no cloned mods on a branch to check".into();
+            self.status = "Git: no cloned mods to check".into();
             return;
         }
         self.enqueue_git(GitJob::Check { paths });
     }
 
     pub fn git_pull(&mut self, path: &Path) {
-        if let Some(item) = self.git_items.iter().find(|i| i.path == path && i.is_detached()) {
-            self.status = format!("Git: {} is detached (not on a branch); not pulled", item.name);
-            return;
-        }
         self.enqueue_git(GitJob::Pull {
             paths: vec![path.to_path_buf()],
         });
@@ -2450,24 +2454,6 @@ mod tests {
         s.note_until_loaded("edit".into());
         s.note_until_loaded("collection".into());
         assert_eq!(s.scan_note.as_deref(), Some("collection · edit"));
-    }
-
-    #[test]
-    fn detached_git_mod_is_not_pulled() {
-        let mut s = Session::new(Settings::default());
-        let path = PathBuf::from("Mods/detached");
-        s.git_items.push(GitModInfo {
-            path: path.clone(),
-            name: "Detached".into(),
-            origin: String::new(),
-            branch: "HEAD".into(),
-            short_sha: "abc1234".into(),
-            behind: None,
-            error: None,
-        });
-        s.git_pull(&path);
-        assert!(!s.is_busy());
-        assert!(s.status.contains("detached"));
     }
 
     #[test]

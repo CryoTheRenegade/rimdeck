@@ -271,8 +271,10 @@ pub fn parse_children_json(
 pub fn search(req: &SearchRequest) -> Result<Vec<WorkshopItem>> {
     let client = blocking_client()?;
     let query = req.query.trim();
-    if is_pfid(query) {
-        match get_details(&client, query) {
+    // A pasted Workshop item URL works like its bare ID.
+    let id = parse_collection_id(query).filter(|id| is_pfid(id));
+    if let Some(id) = &id {
+        match get_details(&client, id) {
             Ok(Some(item)) => return Ok(vec![item]),
             Ok(None) => {}
             Err(e) if req.api_key.trim().is_empty() => return Err(e),
@@ -280,14 +282,13 @@ pub fn search(req: &SearchRequest) -> Result<Vec<WorkshopItem>> {
         }
     }
     if req.api_key.trim().is_empty() {
-        if is_pfid(query) {
+        if id.is_some() {
             return Err(Error::Workshop(
                 "Steam WebAPI did not return that published file ID".into(),
             ));
         }
         return Err(Error::Workshop(
-            "set a Steam WebAPI key in path settings (p), or search by published file ID"
-                .into(),
+            "set a Steam WebAPI key in Settings, or search by published file ID or URL".into(),
         ));
     }
     query_files(&client, &req.api_key, query)

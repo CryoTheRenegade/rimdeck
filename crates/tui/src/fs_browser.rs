@@ -81,7 +81,7 @@ impl FileBrowser {
         if len == 0 {
             return;
         }
-        let next = (self.selected as isize + delta).rem_euclid(len as isize) as usize;
+        let next = (self.selected as isize + delta).clamp(0, len as isize - 1) as usize;
         self.selected = next;
         self.state.select(Some(self.selected));
     }

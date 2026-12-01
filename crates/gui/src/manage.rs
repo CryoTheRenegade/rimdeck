@@ -265,15 +265,20 @@ impl Gui {
         .spacing(8);
         let rows = s.git_items.iter().map(|item| {
             let status = match (&item.error, item.behind) {
-                _ if item.is_detached() => "detached, switch to a branch to pull".into(),
                 (Some(e), _) => e.clone(),
                 (None, Some(0)) => "up to date".into(),
                 (None, Some(n)) => format!("{n} commit(s) behind"),
                 (None, None) => "unchecked".into(),
             };
+            // A detached clone follows origin's default branch (Pull fast-forwards it).
+            let at = if item.is_detached() {
+                "detached".to_string()
+            } else {
+                item.branch.clone()
+            };
             let info = text(format!(
-                "{}, {} at {}: {status}",
-                item.origin, item.branch, item.short_sha
+                "{}, {at} at {}: {status}",
+                item.origin, item.short_sha
             ))
             .size(12)
             .color(if item.has_update() || item.error.is_some() {
@@ -283,9 +288,7 @@ impl Gui {
             });
             let actions = row![
                 button("Pull")
-                    .on_press_maybe(
-                        (!item.is_detached()).then(|| Message::GitPull(item.path.clone()))
-                    )
+                    .on_press(Message::GitPull(item.path.clone()))
                     .style(theme::quiet),
                 self.delete_button(&item.path, Message::GitDelete),
             ]
@@ -549,7 +552,7 @@ fn list<'a>(
     if is_empty {
         return column![space::vertical().height(12), text(empty).color(DIM_COLOR)].into();
     }
-    scrollable(column(rows).spacing(6))
+    scrollable(column(rows).spacing(6).padding(crate::SCROLLBAR_GUTTER))
         .height(Length::Fill)
         .into()
 }

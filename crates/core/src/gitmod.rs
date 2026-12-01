@@ -571,7 +571,17 @@ fn pull_many(paths: &[PathBuf], tx: &Sender<GitMsg>) -> GitReport {
 
 fn pull_one(path: &Path) -> Result<String> {
     git_output(path, &["fetch", "--prune", "origin"])?;
-    git_output(path, &["pull", "--ff-only"])?;
+    if git_output(path, &["symbolic-ref", "-q", "HEAD"]).is_ok() {
+        git_output(path, &["pull", "--ff-only"])?;
+    } else {
+        // Detached (cloned at a commit): fast-forward to the remote's default branch, the same
+        // target commits_behind counts against. Not an ancestor -> git refuses, nothing moves.
+        let target = ["origin/HEAD", "origin/main", "origin/master"]
+            .into_iter()
+            .find(|r| git_output(path, &["rev-parse", "--verify", "-q", r]).is_ok())
+            .ok_or_else(|| Error::Git("no origin/HEAD, origin/main or origin/master".into()))?;
+        git_output(path, &["merge", "--ff-only", target])?;
+    }
     git_output(path, &["rev-parse", "--short", "HEAD"])
 }
 
@@ -831,6 +841,14 @@ mod tests {
         pull_one(&dest).unwrap();
         let after = check_one(&dest);
         assert_eq!(after.behind, Some(0));
+
+        // A detached clone is counted against, and fast-forwarded to, the default branch.
+        git_output(&dest, &["checkout", "--detach", "HEAD~1"]).unwrap();
+        let detached = check_one(&dest);
+        assert_eq!(detached.branch, "HEAD", "{detached:?}");
+        assert_eq!(detached.behind, Some(1), "{detached:?}");
+        pull_one(&dest).unwrap();
+        assert_eq!(check_one(&dest).behind, Some(0));
         let _ = fs::remove_dir_all(&root);
     }
 

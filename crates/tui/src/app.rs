@@ -99,6 +99,8 @@ pub struct App {
     confirm_quit: bool,
     /// `g` was pressed with unsaved edits; `y` launches the saved order.
     confirm_launch: bool,
+    /// `w` was pressed while ModsConfig.xml lists mods missing from disk; `y` saves anyway.
+    confirm_save: bool,
     /// GitHub/Git mod folder armed by `X`; `y` deletes it.
     confirm_delete: Option<PathBuf>,
     /// `s` in Settings would drop unsaved load-order edits; `y` saves anyway.
@@ -203,6 +205,7 @@ impl App {
             confirm_quit: false,
             confirm_launch: false,
             confirm_delete: None,
+            confirm_save: false,
             settings_backup: None,
             confirm_settings_save: false,
             help_scroll: 0,
@@ -375,7 +378,8 @@ impl App {
             Pane::Inactive => &mut self.selected_inactive,
             Pane::Active => &mut self.selected_active,
         };
-        *sel = (*sel as isize + delta).rem_euclid(len as isize) as usize;
+        // Clamp, not wrap: a page jump near the top of 1,600 mods must not land at the bottom.
+        *sel = (*sel as isize + delta).clamp(0, len as isize - 1) as usize;
         self.clamp_selection();
     }
 
@@ -417,6 +421,10 @@ impl App {
     }
 
     fn reorder_active(&mut self, delta: isize) {
+        if self.pane != Pane::Active {
+            self.session.status = "Reorder works in the Load order pane (Tab switches)".into();
+            return;
+        }
         let Some(path) = self.filtered_active().get(self.selected_active).cloned() else {
             return;
         };
@@ -1038,8 +1046,9 @@ impl App {
         let unsubscribe_armed = std::mem::take(&mut self.confirm_unsubscribe);
         let quit_armed = std::mem::take(&mut self.confirm_quit);
         let launch_armed = std::mem::take(&mut self.confirm_launch);
+        let save_armed = std::mem::take(&mut self.confirm_save);
         // A disarmed "press y" prompt would make y look broken.
-        if (refresh_armed || quit_armed || launch_armed || unsubscribe_armed.is_some())
+        if (refresh_armed || quit_armed || launch_armed || save_armed || unsubscribe_armed.is_some())
             && key.code != KeyCode::Char('y')
         {
             self.session.status.clear();
@@ -1058,6 +1067,7 @@ impl App {
             KeyCode::Char('y') if quit_armed => self.should_quit = true,
             KeyCode::Char('y') if launch_armed => self.launch_rimworld(),
             KeyCode::Char('y') if refresh_armed => self.reload(),
+            KeyCode::Char('y') if save_armed => self.save_mods_config(),
             KeyCode::Char('y') => {
                 // Only the mod still selected: a mouse click may have moved the selection.
                 let selected = self.selected_mod().and_then(|m| m.published_file_id.clone());
@@ -1084,12 +1094,21 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => self.move_sel(-1),
             KeyCode::PageDown => self.move_sel(10),
             KeyCode::PageUp => self.move_sel(-10),
+            KeyCode::Home => self.move_sel(isize::MIN / 2),
+            KeyCode::End => self.move_sel(isize::MAX / 2),
             KeyCode::Enter => self.toggle_selected(),
             KeyCode::Char('/') => {
                 self.input_mode = InputMode::Search;
             }
             KeyCode::Char('s') => self.sort_list(),
             KeyCode::Char('S') => self.cycle_sort_mode(),
+            KeyCode::Char('w') if !self.session.missing_from_disk.is_empty() => {
+                self.confirm_save = true;
+                self.session.status = format!(
+                    "y saves anyway: {} mod(s) in ModsConfig.xml weren't found on disk and would be dropped",
+                    self.session.missing_from_disk.len()
+                );
+            }
             KeyCode::Char('w') => self.save_mods_config(),
             KeyCode::Char('l') | KeyCode::Char('i') => self.start_import(),
             KeyCode::Char('e') => self.start_export(),
@@ -1191,7 +1210,7 @@ impl App {
         if len == 0 {
             return;
         }
-        let next = (self.workshop_selected as isize + delta).rem_euclid(len as isize) as usize;
+        let next = (self.workshop_selected as isize + delta).clamp(0, len as isize - 1) as usize;
         self.workshop_selected = next;
         self.workshop_state.select(Some(next));
     }
@@ -1346,11 +1365,15 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.screen = Screen::Main,
             KeyCode::Down | KeyCode::Char('j') if len > 0 => {
-                self.updates_selected = (self.updates_selected + 1) % len;
+                self.updates_selected = (self.updates_selected + 1).min(len - 1);
             }
-            KeyCode::Up | KeyCode::Char('k') if len > 0 => {
-                self.updates_selected = (self.updates_selected + len - 1) % len;
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.updates_selected = self.updates_selected.saturating_sub(1);
             }
+            KeyCode::PageDown if len > 0 => {
+                self.updates_selected = (self.updates_selected + 10).min(len - 1);
+            }
+            KeyCode::PageUp => self.updates_selected = self.updates_selected.saturating_sub(10),
             KeyCode::Char('c') => self.session.check_workshop_updates(),
             KeyCode::Char('A') => self.session.update_all_outdated(),
             KeyCode::Char('b') => {
@@ -1427,7 +1450,7 @@ impl App {
         if len == 0 {
             return;
         }
-        let next = (self.github_selected as isize + delta).rem_euclid(len as isize) as usize;
+        let next = (self.github_selected as isize + delta).clamp(0, len as isize - 1) as usize;
         self.github_selected = next;
         self.github_state.select(Some(next));
     }
@@ -1533,7 +1556,7 @@ impl App {
         if len == 0 {
             return;
         }
-        let next = (self.git_selected as isize + delta).rem_euclid(len as isize) as usize;
+        let next = (self.git_selected as isize + delta).clamp(0, len as isize - 1) as usize;
         self.git_selected = next;
         self.git_state.select(Some(next));
     }

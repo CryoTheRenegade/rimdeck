@@ -518,7 +518,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
 fn help_plain() -> String {
     HELP_KEYS
         .iter()
-        .map(|(key, label)| format!("{key} {label}"))
+        .map(|(key, label)| format!("{key}\u{a0}{label}"))
         .collect::<Vec<_>>()
         .join("  ")
 }
@@ -530,7 +530,8 @@ fn help_spans() -> Vec<Span<'static>> {
             spans.push(Span::raw("  "));
         }
         spans.push(Span::styled(*key, KEY_STYLE));
-        spans.push(Span::styled(format!(" {label}"), LABEL_STYLE));
+        // Non-breaking: wrapping must never strand a key at a line end without its label.
+        spans.push(Span::styled(format!("\u{a0}{label}"), LABEL_STYLE));
     }
     spans
 }
@@ -569,7 +570,7 @@ fn wrap_one_line(line: &str, width: usize) -> usize {
         let window = &chars[i..i + width];
         let brk = window
             .iter()
-            .rposition(|c| c.is_whitespace())
+            .rposition(|c| c.is_whitespace() && *c != '\u{a0}')
             .filter(|&rel| rel > 0)
             .map(|rel| i + rel + 1)
             .unwrap_or(i + width);
@@ -1154,7 +1155,6 @@ fn draw_git(frame: &mut Frame, app: &mut App) {
         .iter()
         .map(|item| {
             let behind = match item.behind {
-                _ if item.is_detached() => "detached".to_string(),
                 Some(0) => "up to date".to_string(),
                 Some(n) => format!("{n} behind"),
                 None => "—".into(),
@@ -1361,7 +1361,8 @@ mod tests {
 
     #[test]
     fn help_plain_lists_enter_and_reorder() {
-        let help = help_plain();
+        // Keys and labels are joined by non-breaking spaces.
+        let help = help_plain().replace('\u{a0}', " ");
         assert!(help.contains("Enter on/off"));
         assert!(help.contains("Ctrl+j/k reorder"));
         assert!(help.contains("t/b pin top/bottom"));

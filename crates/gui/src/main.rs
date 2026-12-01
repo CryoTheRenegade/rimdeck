@@ -14,7 +14,7 @@ use iced::keyboard::{self, key::Named, Key};
 use iced::widget::operation::{self, RelativeOffset};
 use iced::widget::{
     button, column, container, image, mouse_area, pick_list, row, rule, scrollable, space, text,
-    text_input, toggler,
+    text_input, toggler, tooltip,
 };
 use iced::{Alignment, Element, Length, Subscription, Task};
 
@@ -26,6 +26,13 @@ use rimdeck_core::settings::{Settings, SettingsField, SortMode, SteamBackend};
 const INACTIVE_LIST: &str = "inactive-list";
 const ACTIVE_LIST: &str = "active-list";
 const INFO_PANEL: &str = "info-panel";
+/// Room on the right of scrolled lists so the scrollbar doesn't cover text or buttons.
+const SCROLLBAR_GUTTER: iced::Padding = iced::Padding {
+    top: 0.0,
+    right: 14.0,
+    bottom: 0.0,
+    left: 0.0,
+};
 
 fn main() -> iced::Result {
     session::init_tracing();
@@ -97,6 +104,8 @@ struct Gui {
     confirm_clear: bool,
     /// Run game was pressed with unsaved edits; the next press launches the saved order.
     confirm_launch: bool,
+    /// Save was pressed while ModsConfig.xml lists mods that weren't found on disk.
+    confirm_save: bool,
     /// Save settings was pressed while the change would drop unsaved load-order edits.
     confirm_settings: bool,
     /// The save-before-closing dialog is open; further close clicks wait for it.
@@ -187,6 +196,8 @@ enum Message {
     Nav(View),
     SettingsEdit(SettingsField, String),
     SaveSettings,
+    /// Pick a folder for a path field in Settings.
+    BrowseFolder(SettingsField),
     /// Enter in a settings box: saves, but never confirms the drop-load-order warning
     /// (a held Enter repeats and would confirm its own warning).
     SubmitSettings,
@@ -309,6 +320,7 @@ impl Gui {
             confirm_launch: false,
             close_asking: false,
             confirm_settings: false,
+            confirm_save: false,
         };
         if view == View::Settings {
             gui.open_settings();
@@ -373,11 +385,37 @@ impl Gui {
         }
         if !matches!(
             message,
+            Message::Save | Message::Tick | Message::Key(KeyCmd::Save)
+        ) {
+            self.confirm_save = false;
+        }
+        if !matches!(
+            message,
+            Message::Unsubscribe { .. }
+                | Message::GithubDelete(_)
+                | Message::GitDelete(_)
+                | Message::Tick
+        ) {
+            self.confirm_delete = None;
+        }
+        if !matches!(
+            message,
             Message::SaveSettings | Message::SubmitSettings | Message::Tick
         ) {
             self.confirm_settings = false;
         }
         match message {
+            Message::BrowseFolder(field) => {
+                let current = self.settings_draft.get(&field).cloned().unwrap_or_default();
+                let mut dialog = rfd::AsyncFileDialog::new();
+                if Path::new(&current).is_dir() {
+                    dialog = dialog.set_directory(&current);
+                }
+                Task::perform(dialog.pick_folder(), move |f| match f {
+                    Some(f) => Message::SettingsEdit(field, f.path().display().to_string()),
+                    None => Message::Tick,
+                })
+            }
             Message::CloseRequested(_) if self.close_asking => Task::none(),
             Message::CloseRequested(id) if self.session.dirty => {
                 self.close_asking = true;
@@ -385,9 +423,10 @@ impl Gui {
                 let dialog = rfd::AsyncMessageDialog::new()
                     .set_level(rfd::MessageLevel::Warning)
                     .set_title("rimdeck")
-                    .set_description(
-                        "Save your load order changes before closing?\n\nYes saves ModsConfig.xml. No closes without saving.",
-                    )
+                    .set_description(match self.session.missing_from_disk.len() {
+                        0 => "Save your load order changes before closing?\n\nYes saves ModsConfig.xml. No closes without saving.".to_string(),
+                        n => format!("Save your load order changes before closing?\n\nYes saves ModsConfig.xml and drops {} it lists that weren't found on disk. No closes without saving.", plural(n, "mod")),
+                    })
                     .set_buttons(rfd::MessageButtons::YesNoCancel)
                     .show();
                 Task::perform(dialog, move |answer| {
@@ -441,6 +480,8 @@ impl Gui {
                     KeyCmd::Step(delta) => self.step(delta),
                     KeyCmd::Move(delta) => self.apply(Message::MoveSelected(delta)),
                     KeyCmd::Toggle => self.toggle_and_advance(),
+                    // Ctrl+S saves but never confirms dropping missing mods (it can repeat).
+                    KeyCmd::Save if self.confirm_save => {}
                     KeyCmd::Save => self.apply(Message::Save),
                 }
                 self.reveal()
@@ -624,13 +665,28 @@ impl Gui {
             Message::InactiveSearch(q) => self.inactive_search = q,
             Message::ActiveSearch(q) => self.active_search = q,
             Message::MoveSelected(delta) => {
-                if let Some(p) = &self.selected {
-                    s.move_active(p, delta);
+                // Only a row the user can see: a filter may be hiding the selection.
+                if let Some(p) = self
+                    .selected
+                    .clone()
+                    .filter(|p| self.visible(true).contains(p))
+                {
+                    self.session.move_active(&p, delta);
                 }
             }
             Message::Sort => s.sort(),
             Message::SortMode(mode) => s.set_sort_mode(mode),
-            Message::Save => s.save_mods_config(),
+            Message::Save if !s.missing_from_disk.is_empty() && !self.confirm_save => {
+                self.confirm_save = true;
+                s.status = format!(
+                    "{} in ModsConfig.xml weren't found on disk (Workshop folder offline?). Saving drops them: press Save again to continue.",
+                    plural(s.missing_from_disk.len(), "mod")
+                );
+            }
+            Message::Save => {
+                self.confirm_save = false;
+                s.save_mods_config();
+            }
             Message::Refresh => {
                 if s.dirty && !self.confirm_refresh {
                     self.confirm_refresh = true;
@@ -774,13 +830,24 @@ impl Gui {
     fn main_view(&self) -> Element<'_, Message> {
         let s = &self.session;
         // Fixed widths: a label that grows with state would shift its neighbours under the pointer.
-        let save = fixed_button(if s.dirty { "Save changes" } else { "Save" }, 140.0)
-            .on_press(Message::Save)
-            .style(if s.dirty {
-                theme::attention
+        let save = fixed_button(
+            if self.confirm_save {
+                "Save anyway?"
+            } else if s.dirty {
+                "Save changes"
             } else {
-                theme::quiet
-            });
+                "Save"
+            },
+            140.0,
+        )
+        .on_press(Message::Save)
+        .style(if self.confirm_save {
+            theme::danger
+        } else if s.dirty {
+            theme::attention
+        } else {
+            theme::quiet
+        });
         let reload = fixed_button(
             if self.confirm_refresh {
                 "Discard changes?"
@@ -939,10 +1006,26 @@ impl Gui {
         .spacing(8)
         .align_y(Alignment::Center);
         if active {
-            let movable = self.selected.as_ref().is_some_and(|p| s.is_active(p));
+            let movable = self
+                .selected
+                .as_ref()
+                .is_some_and(|p| s.is_active(p) && self.visible(true).contains(p));
+            // The fast moves only exist on the keyboard, so name them here.
+            let hint = |b| {
+                tooltip(
+                    b,
+                    container(
+                        text("Ctrl+↑/↓ one row · Ctrl+PgUp/PgDn 20 rows · Ctrl+Home/End to the ends")
+                            .size(12),
+                    )
+                    .padding(6)
+                    .style(theme::panel),
+                    tooltip::Position::Bottom,
+                )
+            };
             header = header
-                .push(small_button("Move up", movable.then_some(Message::MoveSelected(-1))))
-                .push(small_button("Move down", movable.then_some(Message::MoveSelected(1))));
+                .push(hint(small_button("Move up", movable.then_some(Message::MoveSelected(-1)))))
+                .push(hint(small_button("Move down", movable.then_some(Message::MoveSelected(1)))));
         }
         column![
             header,
@@ -952,7 +1035,7 @@ impl Gui {
                 .padding(6)
                 .size(14),
             container(
-                scrollable(column(rows))
+                scrollable(column(rows).padding(SCROLLBAR_GUTTER))
                     .id(if active { ACTIVE_LIST } else { INACTIVE_LIST })
                     .height(Length::Fill)
             )
@@ -1263,7 +1346,12 @@ impl Gui {
         container(
             column![
                 text(summary).size(15).font(theme::MEDIUM),
-                scrollable(column(lines).spacing(3).width(Length::Fill))
+                scrollable(
+                    column(lines)
+                        .spacing(3)
+                        .width(Length::Fill)
+                        .padding(SCROLLBAR_GUTTER),
+                )
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
@@ -1338,14 +1426,23 @@ impl Gui {
             if matches!(f, SettingsField::SteamApiKey | SettingsField::GithubToken) {
                 input = input.secure(true);
             }
-            form = form.push(
-                row![
-                    text(f.label()).size(14).color(theme::DUST).width(150),
-                    input
-                ]
+            let mut line = row![text(f.label()).size(14).color(theme::DUST).width(150), input]
                 .spacing(10)
-                .align_y(Alignment::Center),
-            );
+                .align_y(Alignment::Center);
+            if matches!(
+                f,
+                SettingsField::GameInstall
+                    | SettingsField::LocalMods
+                    | SettingsField::Workshop
+                    | SettingsField::ConfigDir
+            ) {
+                line = line.push(
+                    button("Browse…")
+                        .on_press(Message::BrowseFolder(f))
+                        .style(theme::quiet),
+                );
+            }
+            form = form.push(line);
         }
         form = form.push(
             row![
@@ -1437,6 +1534,14 @@ fn small_button(label: &str, msg: Option<Message>) -> Element<'_, Message> {
         .padding([3, 8])
         .style(theme::quiet)
         .into()
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
 }
 
 /// Shape and color together, so severity never depends on color alone.
