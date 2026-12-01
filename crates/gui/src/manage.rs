@@ -110,7 +110,8 @@ impl Gui {
                 &SteamBackend::ALL[..],
                 Some(s.settings.steam_backend),
                 Message::SteamBackend
-            ),
+            )
+            .style(theme::pick),
             text(if steamworks {
                 "Uses your Steam app and account (Steam must be running). Can subscribe and unsubscribe."
             } else {
@@ -121,13 +122,14 @@ impl Gui {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let mut page = column![backend, search]
+        // Entry rows stop at 960px so their buttons stay near the text they act on.
+        let mut page = column![backend, container(search).max_width(960)]
             .spacing(10)
             .padding(12);
         if s.settings.resolved_steam_api_key().is_empty() {
             page = page.push(
                 text("Searching by name needs a Steam WebAPI key (add one in Settings). Published file IDs and collection URLs work without one.")
-                    .color(WARN_COLOR)
+                    .color(DIM_COLOR)
                     .size(13),
             );
         }
@@ -229,7 +231,7 @@ impl Gui {
             item_row(column![text(&entry.owner_repo).size(15), info], actions)
         });
         column![
-            install,
+            container(install).max_width(960),
             list(
                 rows,
                 "No GitHub mods tracked yet.",
@@ -276,27 +278,29 @@ impl Gui {
             } else {
                 item.branch.clone()
             };
-            let info = text(format!(
-                "{}, {at} at {}: {status}",
-                item.origin, item.short_sha
-            ))
-            .size(12)
-            .color(if item.has_update() || item.error.is_some() {
-                WARN_COLOR
-            } else {
-                DIM_COLOR
-            });
+            let info = text(format!("{}, {at} at {}", item.origin, item.short_sha))
+                .size(12)
+                .color(DIM_COLOR);
+            // Status sits beside Pull, the action it informs; ochre only when there's news.
             let actions = row![
+                text(status)
+                    .size(12)
+                    .color(if item.has_update() || item.error.is_some() {
+                        WARN_COLOR
+                    } else {
+                        DIM_COLOR
+                    }),
                 button("Pull")
                     .on_press(Message::GitPull(item.path.clone()))
                     .style(theme::quiet),
                 self.delete_button(&item.path, Message::GitDelete),
             ]
-            .spacing(8);
+            .spacing(8)
+            .align_y(Alignment::Center);
             item_row(column![text(&item.name).size(15), info], actions)
         });
         column![
-            clone,
+            container(clone).max_width(960),
             text("Needs git on PATH. Pulls are fast-forward only.")
                 .size(12)
                 .color(DIM_COLOR),
@@ -319,6 +323,7 @@ impl Gui {
                 .spacing(24)
                 .padding(12),
         )
+        .style(theme::scroll)
         .height(Length::Fill)
         .into()
     }
@@ -338,9 +343,8 @@ impl Gui {
             _ => format!("{failed} pack(s) couldn't be checked; {added} to add, {removed} removed"),
         };
         let mut header = row![
-            text("Packs").size(17).font(theme::SEMIBOLD),
+            text("Packs").size(16).font(theme::SEMIBOLD),
             text(summary).size(13).color(DIM_COLOR),
-            space::horizontal(),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -435,7 +439,7 @@ impl Gui {
                 );
             item_row(info, actions)
         });
-        column![header, track, column(rows).spacing(6)]
+        column![header, container(track).max_width(960), column(rows).spacing(6)]
             .spacing(8)
             .into()
     }
@@ -450,9 +454,8 @@ impl Gui {
             (true, n) => format!("{n} mods have updates"),
         };
         let mut header = row![
-            text("Updates").size(17).font(theme::SEMIBOLD),
+            text("Updates").size(16).font(theme::SEMIBOLD),
             text(summary).size(13).color(DIM_COLOR),
-            space::horizontal(),
             button("Check for updates")
                 .on_press(Message::CheckUpdates)
                 .style(theme::quiet),
@@ -513,7 +516,8 @@ impl Gui {
                 id: id.to_string(),
                 path: path.to_path_buf(),
             })
-            .style(theme::danger)
+            // Brick only once armed: a column of red outlines made danger meaningless.
+            .style(if armed { theme::danger } else { theme::quiet })
             .into()
     }
 
@@ -525,7 +529,7 @@ impl Gui {
         let armed = self.confirm_delete.as_deref() == Some(path);
         button(if armed { "Confirm delete" } else { "Delete" })
             .on_press(on_press(path.to_path_buf()))
-            .style(theme::danger)
+            .style(if armed { theme::danger } else { theme::quiet })
             .into()
     }
 }
@@ -550,9 +554,14 @@ fn list<'a>(
     is_empty: bool,
 ) -> Element<'a, Message> {
     if is_empty {
-        return column![space::vertical().height(12), text(empty).color(DIM_COLOR)].into();
+        return column![
+            space::vertical().height(12),
+            text(empty).size(14).color(DIM_COLOR)
+        ]
+        .into();
     }
     scrollable(column(rows).spacing(6).padding(crate::SCROLLBAR_GUTTER))
+        .style(theme::scroll)
         .height(Length::Fill)
         .into()
 }

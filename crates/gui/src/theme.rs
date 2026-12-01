@@ -4,7 +4,7 @@
 
 use iced::font::Weight;
 use iced::theme::Palette;
-use iced::widget::{button, container};
+use iced::widget::{button, container, pick_list, scrollable};
 use iced::{Background, Border, Color, Font, Theme};
 
 pub const HULL: Color = Color::from_rgb8(0x26, 0x2B, 0x2F);
@@ -160,6 +160,40 @@ pub fn bare(text_color: Color) -> impl Fn(&Theme, button::Status) -> button::Sty
         },
         ..button::Style::default()
     }
+}
+
+/// Dropdowns look like quiet buttons: outline, no fill until hovered.
+pub fn pick(_: &Theme, status: pick_list::Status) -> pick_list::Style {
+    pick_list::Style {
+        text_color: PARCHMENT,
+        placeholder_color: DUST,
+        handle_color: DUST,
+        background: match status {
+            pick_list::Status::Hovered | pick_list::Status::Opened { .. } => PLATE.into(),
+            pick_list::Status::Active => Color::TRANSPARENT.into(),
+        },
+        border: Border {
+            color: RIVET,
+            width: 1.0,
+            radius: 3.0.into(),
+        },
+    }
+}
+
+/// Slim scrollbars: no rail fill, a Rivet thumb that brightens to Dust while in use.
+pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let mut style = scrollable::default(theme, status);
+    let active = !matches!(status, scrollable::Status::Active { .. });
+    for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+        rail.background = None;
+        rail.border = Border::default();
+        rail.scroller.background = if active { DUST } else { RIVET }.into();
+        rail.scroller.border = Border {
+            radius: 3.0.into(),
+            ..Border::default()
+        };
+    }
+    style
 }
 
 /// Tabs: the open one is a raised plate, the rest are quiet text.

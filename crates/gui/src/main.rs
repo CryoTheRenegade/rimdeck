@@ -797,9 +797,8 @@ impl Gui {
         let tabs = View::TABS.iter().map(|&(view, label)| {
             let open = view == self.view;
             button(
-                text(label)
-                    .size(15)
-                    .font(if open { theme::SEMIBOLD } else { theme::FONT }),
+                // One weight for every tab: a bolder open tab shifted the ones after it.
+                text(label).size(15).font(theme::MEDIUM),
             )
             .on_press(Message::Nav(view))
             .padding([6, 14])
@@ -848,7 +847,7 @@ impl Gui {
             } else {
                 "Save"
             },
-            140.0,
+            150.0,
         )
         .on_press(Message::Save)
         .style(if self.confirm_save {
@@ -864,7 +863,7 @@ impl Gui {
             } else {
                 "Reload"
             },
-            160.0,
+            150.0,
         )
         .on_press(Message::Refresh)
         .style(if self.confirm_refresh {
@@ -886,13 +885,19 @@ impl Gui {
             } else {
                 theme::subtle
             });
-        let toolbar = row![
-            button("Sort").on_press(Message::Sort).style(theme::primary),
+        // Sort and its mode read as one control; Run game is the only filled button.
+        let sort = row![
+            button("Sort").on_press(Message::Sort).style(theme::quiet),
             pick_list(
                 &SortMode::ALL[..],
                 Some(s.settings.sort_mode),
                 Message::SortMode
-            ),
+            )
+            .style(theme::pick),
+        ]
+        .spacing(2);
+        let toolbar = row![
+            sort,
             save,
             reload,
             space::horizontal(),
@@ -924,8 +929,9 @@ impl Gui {
         ]
         .spacing(10)
         .padding([0, 12])
-        // 3:1 leaves the problems panel a summary plus rows even at the minimum window height.
-        .height(Length::FillPortion(3));
+        // 4:1 gives the lists the room; the problems panel still fits a summary and rows at the
+        // minimum window height.
+        .height(Length::FillPortion(4));
 
         let mut page = column![toolbar];
         if self.tools_open {
@@ -1009,7 +1015,7 @@ impl Gui {
             )
         };
         let mut header = row![
-            text(title).size(17).font(theme::SEMIBOLD),
+            text(title).size(16).font(theme::SEMIBOLD),
             text(count).size(13).color(theme::DUST),
             space::horizontal(),
         ]
@@ -1047,6 +1053,7 @@ impl Gui {
             container(
                 // Fill: an empty list would otherwise shrink to the gutter and show as a stripe.
                 scrollable(column(rows).width(Length::Fill).padding(SCROLLBAR_GUTTER))
+                    .style(theme::scroll)
                     .id(if active { ACTIVE_LIST } else { INACTIVE_LIST })
                     .height(Length::Fill)
             )
@@ -1068,7 +1075,7 @@ impl Gui {
         let selected = self.selected.as_deref() == Some(m.path.as_path());
         let mut line = row![].spacing(8).align_y(Alignment::Center);
         if let Some(n) = position {
-            let (glyph, color) = severity_glyph(severity);
+            let (glyph, color, size) = severity_glyph(severity);
             line = line
                 .push(
                     text(n.to_string())
@@ -1077,7 +1084,7 @@ impl Gui {
                         .width(34)
                         .align_x(iced::alignment::Horizontal::Right),
                 )
-                .push(text(glyph).size(11).color(color).width(10));
+                .push(text(glyph).size(size).color(color).width(14));
         }
         line = line
             .push(
@@ -1155,7 +1162,7 @@ impl Gui {
             "Activate"
         })
         .on_press(Message::Toggle(m.path.clone()))
-        .style(theme::primary)]
+        .style(theme::quiet)]
         .spacing(8);
         if s.can_update(&m.path) {
             actions = actions.push(
@@ -1183,10 +1190,10 @@ impl Gui {
         );
         col = col.push(actions.wrap().vertical_spacing(8));
         for issue in s.issues.iter().filter(|i| i.package_id == m.package_id) {
-            let (glyph, color) = severity_glyph(Some(issue.severity));
+            let (glyph, color, size) = severity_glyph(Some(issue.severity));
             col = col.push(
                 row![
-                    text(glyph).size(11).color(color),
+                    text(glyph).size(size).color(color),
                     text(&issue.message).size(13)
                 ]
                 .spacing(8)
@@ -1230,7 +1237,7 @@ impl Gui {
                 .push(rule::horizontal(1))
                 .push(text(&m.description).size(14));
         }
-        container(scrollable(col).id(INFO_PANEL))
+        container(scrollable(col).style(theme::scroll).id(INFO_PANEL))
             .style(theme::panel)
             .height(Length::Fill)
             .width(Length::Fill)
@@ -1248,7 +1255,7 @@ impl Gui {
         let (c_after, c_before) = s.community_rules.order_rules(&m.package_id);
         let (u_after, u_before) = s.user_rules.order_rules(&m.package_id);
         let mut col = column![
-            text("Load order rules").size(16).font(theme::MEDIUM),
+            text("Load order rules").size(16).font(theme::SEMIBOLD),
             toggler(s.user_rules.load_top(&m.package_id))
                 .label("Always load at the top")
                 .text_size(14)
@@ -1340,13 +1347,13 @@ impl Gui {
         } else if s.issues.is_empty() {
             "No problems found in the load order.".to_string()
         } else {
-            format!("{}. Click one to find the mod.", issues::summary(&s.issues))
+            issues::summary(&s.issues)
         };
         let lines = s.issues.iter().map(|i| {
-            let (glyph, color) = severity_glyph(Some(i.severity));
+            let (glyph, color, size) = severity_glyph(Some(i.severity));
             mouse_area(
                 row![
-                    text(glyph).size(11).color(color).width(14),
+                    text(glyph).size(size).color(color).width(14),
                     text(&i.message).size(14)
                 ]
                 .spacing(6)
@@ -1358,13 +1365,21 @@ impl Gui {
         });
         container(
             column![
-                text(summary).size(15).font(theme::MEDIUM),
+                row![
+                    text(summary).size(16).font(theme::SEMIBOLD),
+                    text(if s.issues.is_empty() { "" } else { "Click one to find the mod" })
+                        .size(12)
+                        .color(theme::DUST),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
                 scrollable(
                     column(lines)
                         .spacing(3)
                         .width(Length::Fill)
                         .padding(SCROLLBAR_GUTTER),
                 )
+                    .style(theme::scroll)
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
@@ -1395,8 +1410,8 @@ impl Gui {
 
     fn settings_view(&self) -> Element<'_, Message> {
         let s = &self.session;
+        // No page title: the open tab names the page, and every tab starts at the same edge.
         let mut form = column![
-            text("Settings").size(24).font(theme::SEMIBOLD),
             text(format!(
                 "Instance: a new name creates one, an existing name switches to it, and -name deletes it. Now: {}.",
                 s.settings.field_display(SettingsField::Instance)
@@ -1405,7 +1420,7 @@ impl Gui {
             .color(theme::DUST),
         ]
         .spacing(12)
-        .padding(20)
+        .padding(12)
         .max_width(820);
         if !s.settings.game_install_ok() {
             form = form.push(
@@ -1415,6 +1430,14 @@ impl Gui {
         }
         // Sort mode is on the main toolbar and saves immediately, so it is not a draft field here.
         for &f in SettingsField::ALL.iter().filter(|f| !f.is_cycle()) {
+            let group = match f {
+                SettingsField::GameInstall => Some("Paths"),
+                SettingsField::CommunityRulesUrl => Some("Databases and credentials"),
+                _ => None,
+            };
+            if let Some(group) = group {
+                form = form.push(section(group));
+            }
             let value = self
                 .settings_draft
                 .get(&f)
@@ -1457,6 +1480,7 @@ impl Gui {
             }
             form = form.push(line);
         }
+        form = form.push(section("Integration"));
         form = form.push(
             row![
                 text("Workshop via").size(14).color(theme::DUST).width(150),
@@ -1464,7 +1488,8 @@ impl Gui {
                     &SteamBackend::ALL[..],
                     Some(s.settings.steam_backend),
                     Message::SteamBackend
-                ),
+                )
+                .style(theme::pick),
                 text("Applies right away").size(12).color(theme::DUST),
             ]
             .spacing(10)
@@ -1516,7 +1541,7 @@ impl Gui {
                     .color(theme::DUST),
             );
         }
-        scrollable(form).height(Length::Fill).into()
+        scrollable(form).style(theme::scroll).height(Length::Fill).into()
     }
 }
 
@@ -1549,6 +1574,16 @@ fn small_button(label: &str, msg: Option<Message>) -> Element<'_, Message> {
         .into()
 }
 
+/// A Settings group heading, with extra room above it to separate the groups.
+fn section(label: &str) -> Element<'_, Message> {
+    container(text(label).size(16).font(theme::SEMIBOLD))
+        .padding(iced::Padding {
+            top: 8.0,
+            ..iced::Padding::ZERO
+        })
+        .into()
+}
+
 fn plural(n: usize, word: &str) -> String {
     if n == 1 {
         format!("1 {word}")
@@ -1557,13 +1592,14 @@ fn plural(n: usize, word: &str) -> String {
     }
 }
 
-/// Shape and color together, so severity never depends on color alone.
-fn severity_glyph(severity: Option<Severity>) -> (&'static str, iced::Color) {
+/// Shape and color together, so severity never depends on color alone. Sizes differ because
+/// the fallback font draws ● much smaller than ▲; the error must not be the faintest mark.
+fn severity_glyph(severity: Option<Severity>) -> (&'static str, iced::Color, f32) {
     match severity {
-        Some(Severity::Error) => ("●", theme::BRICK),
-        Some(Severity::Warning) => ("▲", theme::OCHRE),
-        Some(Severity::Version) => ("○", theme::DUST),
-        None => ("", theme::DUST),
+        Some(Severity::Error) => ("●", theme::BRICK, 14.0),
+        Some(Severity::Warning) => ("▲", theme::OCHRE, 11.0),
+        Some(Severity::Version) => ("○", theme::DUST, 11.0),
+        None => ("", theme::DUST, 11.0),
     }
 }
 

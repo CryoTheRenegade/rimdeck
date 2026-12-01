@@ -1295,15 +1295,33 @@ Esc to close.
     // Short terminals clip the text; j/k and PageUp/PageDown scroll it, stopping at the end.
     let last = (text.lines().count() as u16).saturating_sub(area.height.saturating_sub(2));
     app.help_scroll = app.help_scroll.min(last);
+    // Keys in the footer's key colour, one indent for every line, like the footer reads.
+    let lines: Vec<Line> = text
+        .lines()
+        .map(|l| match l.strip_prefix("  ") {
+            Some(row) => {
+                let key: String = row.chars().take(16).collect();
+                let desc: String = row.chars().skip(16).collect();
+                Line::from(vec![Span::raw("  "), Span::styled(key, KEY_STYLE), Span::raw(desc)])
+            }
+            None if l.starts_with("rimdeck") => Line::from(Span::styled(
+                format!("  {l}"),
+                Style::new().fg(PARCHMENT).add_modifier(Modifier::BOLD),
+            )),
+            None => Line::from(format!("  {l}")),
+        })
+        .collect();
     frame.render_widget(
-        Paragraph::new(text)
+        Paragraph::new(lines)
             .alignment(Alignment::Left)
+            .style(Style::new().bg(PLATE))
             .scroll((app.help_scroll, 0))
             .block(
                 Block::default()
                     .title(" Help ")
                     .title_bottom(" j/k scroll ")
-                    .borders(Borders::ALL),
+                    .borders(Borders::ALL)
+                    .border_style(Style::new().fg(VERDIGRIS)),
             ),
         area,
     );
@@ -1323,6 +1341,28 @@ fn centered(area: Rect, percent_x: u16, height: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_draws_keys_in_the_key_colour() {
+        // Default settings have no game folder, so start() returns before any scan or file write.
+        let mut app = App::new(rimdeck_core::settings::Settings::default());
+        app.screen = Screen::Help;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 50)).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let (x, y) = (0..120)
+            .flat_map(|x| (0..50).map(move |y| (x, y)))
+            .find(|&(x, y)| {
+                buf[(x, y)].symbol() == "T"
+                    && buf[(x + 1, y)].symbol() == "a"
+                    && buf[(x + 2, y)].symbol() == "b"
+                    && buf[(x + 3, y)].symbol() == " "
+            })
+            .expect("the Tab row");
+        assert_eq!(buf[(x, y)].fg, VERDIGRIS);
+        assert_eq!(buf[(x + 20, y)].bg, PLATE);
+    }
 
     #[test]
     fn overlay_keeps_status_on_last_row() {
