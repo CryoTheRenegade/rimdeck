@@ -462,7 +462,13 @@ impl Session {
             .ok()
             .map(|v| v.trim().to_string())
             .or_else(|| self.mods_config.version.clone());
-        let activated = self.activate_pending();
+        // A list-replacing reload queued behind this scan would undo the activations; keep
+        // them pending for that reload instead.
+        let activated = if self.pending_reload == Some(false) {
+            0
+        } else {
+            self.activate_pending()
+        };
         self.refresh_issues();
         let extra = if activated > 0 {
             format!("; activated {activated} downloaded")
@@ -1109,8 +1115,13 @@ impl Session {
     }
 
     fn apply_collection(&mut self, ids: &[String]) {
-        // A reload replacing the list would drop these activations; it applies them after.
-        let defer = self.replacing_list();
+        // The import finished during a reload that replaces the list: applying it now would be
+        // silently undone, so leave everything untouched and say so.
+        if self.replacing_list() {
+            self.status =
+                "Collection not applied: the mod list was reloading. Import it again.".into();
+            return;
+        }
         let mut activated = 0;
         let mut missing = Vec::new();
         for id in ids {
@@ -1120,9 +1131,6 @@ impl Session {
                 .find(|m| m.published_file_id.as_deref() == Some(id.as_str()))
                 .map(|m| m.path.clone());
             match found {
-                Some(path) if !self.is_active(&path) && defer => {
-                    self.pending_path_activate.insert(path);
-                }
                 Some(path) if !self.is_active(&path) => {
                     self.inactive_paths.retain(|p| p != &path);
                     self.active_paths.push(path);
@@ -1573,6 +1581,9 @@ impl Session {
     /// Add what the authors added since the last check: activate installed items in pack
     /// order and download the rest. Removed items are only reported, never deactivated.
     pub fn sync_packs(&mut self, ids: Vec<String>) {
+        if self.edits_blocked() {
+            return; // nothing recorded, so the next sync still offers the added mods
+        }
         let needs_download = self
             .pack_status
             .iter()
@@ -2413,6 +2424,15 @@ mod tests {
         let path = s.mods[ws].path.clone();
         s.set_active(&path, false);
         s.dirty = false;
+        // During a list-replacing reload the import is refused, visibly, and changes nothing.
+        let (_tx, rx) = mpsc::channel();
+        s.scan_rx = Some(rx);
+        s.apply_collection(&["12345".into()]);
+        assert!(!s.is_active(&path));
+        assert!(!s.dirty);
+        assert!(s.status.contains("Import it again"));
+        s.scan_rx = None;
+
         s.apply_collection(&["12345".into()]);
         assert_eq!(s.active_paths.last(), Some(&path));
         assert!(s.dirty);
