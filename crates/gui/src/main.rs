@@ -1426,7 +1426,8 @@ impl Gui {
         .align_y(Alignment::Center)]
         .spacing(12)
         .padding(12)
-        .max_width(820);
+        // Wide enough that long paths (Config dir, the auto-detected SteamCMD) aren't cut off.
+        .max_width(960);
         if !s.settings.game_install_ok() {
             form = form.push(
                 text("Game install doesn't look like a RimWorld folder yet. Point it at the folder that holds RimWorldWin64.exe.")
@@ -1467,7 +1468,9 @@ impl Gui {
             if matches!(f, SettingsField::SteamApiKey | SettingsField::GithubToken) {
                 input = input.secure(true);
             }
-            let mut line = row![text(f.label()).size(14).color(theme::DUST).width(150), input]
+            // Under the "Instance" heading the field is just its name.
+            let label = if f == SettingsField::Instance { "Name" } else { f.label() };
+            let mut line = row![text(label).size(14).color(theme::DUST).width(150), input]
                 .spacing(10)
                 .align_y(Alignment::Center);
             if matches!(
