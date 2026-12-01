@@ -366,8 +366,15 @@ impl Session {
     /// Rescan and keep `note` visible: now, and again after the scan's "Loaded ..." line.
     fn rescan_then(&mut self, note: String) {
         self.rescan();
+        self.note_until_loaded(note);
+    }
+
+    /// Show `note` now and keep it in front of the running scan's "Loaded ..." line, which
+    /// would otherwise replace it within a second.
+    fn note_until_loaded(&mut self, note: String) {
         self.status = note.clone();
         self.scan_note = Some(match self.scan_note.take() {
+            Some(prev) if prev.contains(&note) => prev,
             Some(prev) => format!("{prev} · {note}"),
             None => note,
         });
@@ -475,11 +482,13 @@ impl Session {
         } else {
             String::new()
         };
-        let note = self
-            .scan_note
-            .take()
-            .map(|n| format!("{n} · "))
-            .unwrap_or_default();
+        // A queued scan follows and will print its own "Loaded" line: keep the note for it too.
+        let note = if self.pending_reload.is_some() {
+            self.scan_note.clone()
+        } else {
+            self.scan_note.take()
+        };
+        let note = note.map(|n| format!("{n} · ")).unwrap_or_default();
         self.status = format!(
             "{note}Loaded {} mods ({} active){}{extra}{config_note}",
             self.mods.len(),
@@ -589,7 +598,9 @@ impl Session {
     fn edits_blocked(&mut self) -> bool {
         let replacing = self.replacing_list();
         if replacing {
-            self.status = "Wait for the mod list to finish loading, then try again".into();
+            self.note_until_loaded(
+                "Not changed: the mod list was reloading. Try again now".into(),
+            );
         }
         replacing
     }
@@ -799,6 +810,11 @@ impl Session {
         match self.settings.save() {
             Ok(path) => {
                 if self.settings_change_reloads() {
+                    // Downloads still waiting to activate belong to the old instance's list.
+                    if self.loaded_instance != self.settings.instance_name() {
+                        self.pending_activate.clear();
+                        self.pending_path_activate.clear();
+                    }
                     self.reload();
                 } else {
                     self.rescan();
@@ -1118,8 +1134,9 @@ impl Session {
         // The import finished during a reload that replaces the list: applying it now would be
         // silently undone, so leave everything untouched and say so.
         if self.replacing_list() {
-            self.status =
-                "Collection not applied: the mod list was reloading. Import it again.".into();
+            self.note_until_loaded(
+                "Collection not applied: the mod list was reloading. Import it again".into(),
+            );
             return;
         }
         let mut activated = 0;
@@ -2431,7 +2448,10 @@ mod tests {
         assert!(!s.is_active(&path));
         assert!(!s.dirty);
         assert!(s.status.contains("Import it again"));
+        // ...and the note survives the reload's own "Loaded ..." line.
+        assert!(s.scan_note.as_deref().is_some_and(|n| n.contains("Import it again")));
         s.scan_rx = None;
+        s.scan_note = None;
 
         s.apply_collection(&["12345".into()]);
         assert_eq!(s.active_paths.last(), Some(&path));
