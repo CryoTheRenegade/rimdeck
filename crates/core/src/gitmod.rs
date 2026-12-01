@@ -536,10 +536,15 @@ fn check_one(path: &Path) -> GitCheckResult {
             error: Some(e.to_string()),
         };
     }
-    if branch.is_empty() || branch == "HEAD" {
-        refresh_origin_head(path);
-    }
-    let behind = commits_behind(path, &branch);
+    let behind = if branch.is_empty() || branch == "HEAD" {
+        // Detached: compare with the remote's current default branch, fetched by name so a
+        // single-branch clone and a stale origin/HEAD can't point at an old default.
+        git_output(path, &["fetch", "origin", "HEAD"])
+            .ok()
+            .and_then(|_| count_ahead(path, "HEAD", "FETCH_HEAD"))
+    } else {
+        commits_behind(path, &branch)
+    };
     GitCheckResult {
         path: path.to_path_buf(),
         origin,
@@ -577,30 +582,15 @@ fn pull_one(path: &Path) -> Result<String> {
     if git_output(path, &["symbolic-ref", "-q", "HEAD"]).is_ok() {
         git_output(path, &["pull", "--ff-only"])?;
     } else {
-        // Detached (cloned at a commit): fast-forward to the remote's default branch, the same
-        // target commits_behind counts against. Not an ancestor -> git refuses, nothing moves.
-        refresh_origin_head(path);
-        let target = ["origin/HEAD", "origin/main", "origin/master"]
-            .into_iter()
-            .find(|r| git_output(path, &["rev-parse", "--verify", "-q", r]).is_ok())
-            .ok_or_else(|| Error::Git("no origin/HEAD, origin/main or origin/master".into()))?;
-        git_output(path, &["merge", "--ff-only", target])?;
+        // Detached (cloned at a commit): fast-forward to the remote's current default branch,
+        // the same commit check_one counts against. Not an ancestor -> git refuses, nothing moves.
+        git_output(path, &["fetch", "origin", "HEAD"])?;
+        git_output(path, &["merge", "--ff-only", "FETCH_HEAD"])?;
     }
     git_output(path, &["rev-parse", "--short", "HEAD"])
 }
 
-/// fetch never updates origin/HEAD, so a remote that moved its default (master -> main) would
-/// leave detached clones following the old branch. Best effort: offline keeps the cached one.
-fn refresh_origin_head(path: &Path) {
-    let _ = git_output(path, &["remote", "set-head", "origin", "--auto"]);
-}
-
 fn commits_behind(path: &Path, branch: &str) -> Option<u64> {
-    if branch.is_empty() || branch == "HEAD" {
-        return count_ahead(path, "HEAD", "origin/HEAD")
-            .or_else(|| count_ahead(path, "HEAD", "origin/main"))
-            .or_else(|| count_ahead(path, "HEAD", "origin/master"));
-    }
     let remote = format!("origin/{branch}");
     count_ahead(path, "HEAD", &remote).or_else(|| count_ahead(path, "HEAD", "@{upstream}"))
 }

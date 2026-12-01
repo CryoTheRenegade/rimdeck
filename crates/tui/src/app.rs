@@ -271,6 +271,8 @@ impl App {
         for ev in self.session.poll() {
             match ev {
                 session::Event::Reloaded => {
+                    // What `y` would drop may have changed; ask again on the next `w`.
+                    self.confirm_save = false;
                     self.preview_cache.clear();
                     self.preview_failed.clear();
                     self.current_preview = None;

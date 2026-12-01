@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::xml::mods_config::{read_mods_config, ModsConfig};
+use crate::xml::mods_config::{parse_mods_config, ModsConfig};
 
 /// Write a shareable mod list (ModsConfig.xml shape) without touching `.bak`.
 pub fn export_list(path: &Path, config: &ModsConfig) -> Result<PathBuf> {
@@ -15,15 +15,12 @@ pub fn export_list(path: &Path, config: &ModsConfig) -> Result<PathBuf> {
 }
 
 pub fn import_list(path: &Path) -> Result<ModsConfig> {
-    if !path.exists() {
-        return Err(Error::Io(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("file not found: {}", path.display()),
-        )));
-    }
-    // Any well-formed XML parses as an empty list; only a real mod list may replace the order.
+    // One read, checked and parsed from the same text (a second read could find it gone).
     let text = fs::read_to_string(path)?;
-    let has_list = roxmltree::Document::parse(&text).is_ok_and(|doc| {
+    // Any well-formed XML parses as an empty list; only a real mod list may replace the order.
+    // Checked on the text the parser sees, which escapes stray `&`.
+    let sanitized = crate::xml::about::sanitize_xml(&text);
+    let has_list = roxmltree::Document::parse(&sanitized).is_ok_and(|doc| {
         doc.root_element()
             .children()
             .any(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("activeMods"))
@@ -34,7 +31,7 @@ pub fn import_list(path: &Path) -> Result<ModsConfig> {
             format!("{} is not a mod list (no activeMods)", path.display()),
         )));
     }
-    read_mods_config(path)
+    parse_mods_config(&text, path)
 }
 
 fn with_xml_suffix(path: &Path) -> PathBuf {
