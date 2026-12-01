@@ -528,6 +528,20 @@ impl App {
         self.session.set_user_order_rule(&pid, other, before, on);
     }
 
+    /// The status to show. While a save that drops missing mods is armed, its prompt wins over
+    /// job progress, which would otherwise hide what `y` is about to do.
+    pub fn status_line(&self) -> String {
+        if self.confirm_save {
+            let n = self.session.missing_from_disk.len();
+            let mods = if n == 1 { "1 mod".to_string() } else { format!("{n} mods") };
+            format!(
+                "y saves anyway: {mods} in ModsConfig.xml weren't found on disk and would be dropped"
+            )
+        } else {
+            self.session.status.clone()
+        }
+    }
+
     fn quit(&mut self) {
         if self.session.dirty {
             self.confirm_quit = true;
@@ -1104,10 +1118,6 @@ impl App {
             KeyCode::Char('S') => self.cycle_sort_mode(),
             KeyCode::Char('w') if !self.session.missing_from_disk.is_empty() => {
                 self.confirm_save = true;
-                self.session.status = format!(
-                    "y saves anyway: {} mod(s) in ModsConfig.xml weren't found on disk and would be dropped",
-                    self.session.missing_from_disk.len()
-                );
             }
             KeyCode::Char('w') => self.save_mods_config(),
             KeyCode::Char('l') | KeyCode::Char('i') => self.start_import(),

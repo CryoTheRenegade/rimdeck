@@ -51,7 +51,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_file_explorer(frame, app);
     }
     // Overlays cover the footer, so keep the status (and any "press y" prompt) on the last row.
-    if app.screen != Screen::Main && !app.status.is_empty() {
+    let status = app.status_line();
+    if app.screen != Screen::Main && !status.is_empty() {
         let area = frame.area();
         let row = Rect {
             y: area.bottom().saturating_sub(1),
@@ -60,7 +61,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         };
         frame.render_widget(Clear, row);
         frame.render_widget(
-            Paragraph::new(format!(" {}", app.status)).style(Style::new().fg(PARCHMENT).bg(PLATE)),
+            Paragraph::new(format!(" {status}")).style(Style::new().fg(PARCHMENT).bg(PLATE)),
             row,
         );
     }
@@ -121,7 +122,7 @@ fn plural(n: usize, word: &str) -> String {
 fn draw_main(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     let (status_rows, help_rows) = footer_rows(
-        &format!("  ⠋ /{}  Unsaved changes (w saves)  {}", app.search, app.status),
+        &format!("  ⠋ /{}  Unsaved changes (w saves)  {}", app.search, app.status_line()),
         &help_plain(),
         area.width,
     );
@@ -468,7 +469,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect, status_rows: u16) {
             Style::new().fg(OCHRE),
         ));
     }
-    status.push(Span::raw(app.status.as_str()));
+    status.push(Span::raw(app.status_line()));
     let mut help = vec![Span::raw(" ")];
     help.extend(help_spans());
     let rows = Layout::default()

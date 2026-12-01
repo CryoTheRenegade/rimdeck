@@ -536,6 +536,9 @@ fn check_one(path: &Path) -> GitCheckResult {
             error: Some(e.to_string()),
         };
     }
+    if branch.is_empty() || branch == "HEAD" {
+        refresh_origin_head(path);
+    }
     let behind = commits_behind(path, &branch);
     GitCheckResult {
         path: path.to_path_buf(),
@@ -576,6 +579,7 @@ fn pull_one(path: &Path) -> Result<String> {
     } else {
         // Detached (cloned at a commit): fast-forward to the remote's default branch, the same
         // target commits_behind counts against. Not an ancestor -> git refuses, nothing moves.
+        refresh_origin_head(path);
         let target = ["origin/HEAD", "origin/main", "origin/master"]
             .into_iter()
             .find(|r| git_output(path, &["rev-parse", "--verify", "-q", r]).is_ok())
@@ -583,6 +587,12 @@ fn pull_one(path: &Path) -> Result<String> {
         git_output(path, &["merge", "--ff-only", target])?;
     }
     git_output(path, &["rev-parse", "--short", "HEAD"])
+}
+
+/// fetch never updates origin/HEAD, so a remote that moved its default (master -> main) would
+/// leave detached clones following the old branch. Best effort: offline keeps the cached one.
+fn refresh_origin_head(path: &Path) {
+    let _ = git_output(path, &["remote", "set-head", "origin", "--auto"]);
 }
 
 fn commits_behind(path: &Path, branch: &str) -> Option<u64> {

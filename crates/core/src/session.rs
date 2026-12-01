@@ -444,9 +444,17 @@ impl Session {
     }
 
     fn apply_reload(&mut self, data: ReloadData) {
-        // Unsaved edits survive a background rescan; mods gone from disk drop out.
-        let kept_active = (self.scan_keeps_edits && self.dirty)
-            .then(|| std::mem::take(&mut self.active_paths));
+        // Unsaved edits survive a background rescan; mods gone from disk drop out. Their IDs are
+        // remembered (old index still in place) so they count as missing and Save warns.
+        let kept_active = (self.scan_keeps_edits && self.dirty).then(|| {
+            std::mem::take(&mut self.active_paths)
+                .into_iter()
+                .map(|p| {
+                    let id = self.mod_ref(&p).map(|m| m.package_id.clone());
+                    (p, id)
+                })
+                .collect::<Vec<_>>()
+        });
         self.mods = data.mods;
         self.community_rules = data.community_rules;
         self.user_rules = data.user_rules;
@@ -473,11 +481,15 @@ impl Session {
         };
         match kept_active {
             Some(active) => {
-                let active = active
-                    .into_iter()
-                    .filter(|p| self.mod_index.contains_key(p))
-                    .collect();
-                self.set_active_paths(active);
+                let mut kept = Vec::new();
+                for (p, id) in active {
+                    if self.mod_index.contains_key(&p) {
+                        kept.push(p);
+                    } else if let Some(id) = id.filter(|id| !self.missing_from_disk.contains(id)) {
+                        self.missing_from_disk.push(id);
+                    }
+                }
+                self.set_active_paths(kept);
             }
             None => {
                 self.apply_mods_config();
@@ -2412,6 +2424,16 @@ mod tests {
         assert!(s.is_active(&p));
         assert!(s.dirty);
         assert_eq!(s.active_paths.len() + s.inactive_paths.len(), s.mods.len());
+
+        // A mod that vanished during that rescan counts as missing, so Save warns before
+        // dropping it.
+        let mut data = collect_reload(&s.settings).unwrap();
+        let gone_id = s.mod_ref(&p).unwrap().package_id.clone();
+        data.mods.retain(|m| m.path != p);
+        s.apply_reload(data);
+        assert!(!s.is_active(&p));
+        assert!(s.missing_from_disk.contains(&gone_id));
+        s.missing_from_disk.clear();
 
         s.scan_keeps_edits = false;
         s.apply_reload(collect_reload(&s.settings).unwrap());

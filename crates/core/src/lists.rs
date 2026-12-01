@@ -23,7 +23,12 @@ pub fn import_list(path: &Path) -> Result<ModsConfig> {
     }
     // Any well-formed XML parses as an empty list; only a real mod list may replace the order.
     let text = fs::read_to_string(path)?;
-    if !text.to_ascii_lowercase().contains("<activemods") {
+    let has_list = roxmltree::Document::parse(&text).is_ok_and(|doc| {
+        doc.root_element()
+            .children()
+            .any(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("activeMods"))
+    });
+    if !has_list {
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("{} is not a mod list (no activeMods)", path.display()),
@@ -73,6 +78,9 @@ mod tests {
         let about = dir.join("About.xml");
         fs::write(&about, "<ModMetaData><name>x</name></ModMetaData>").unwrap();
         assert!(import_list(&about).is_err());
+        let commented = dir.join("commented.xml");
+        fs::write(&commented, "<root><!-- <activeMods /> --></root>").unwrap();
+        assert!(import_list(&commented).is_err());
         let empty = dir.join("empty.xml");
         fs::write(&empty, "<ModsConfigData><activeMods /></ModsConfigData>").unwrap();
         assert!(import_list(&empty).unwrap().active_mods.is_empty());

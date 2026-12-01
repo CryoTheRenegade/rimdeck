@@ -637,6 +637,8 @@ impl Gui {
                 for ev in s.poll() {
                     match ev {
                         session::Event::Reloaded => {
+                            // The count it showed may have changed; ask again on the next Save.
+                            self.confirm_save = false;
                             self.previews.clear();
                             if let Some(p) = self.selected.take() {
                                 if self.session.mod_ref(&p).is_some() {
