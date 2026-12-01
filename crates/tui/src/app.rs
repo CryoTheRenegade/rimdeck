@@ -93,6 +93,14 @@ pub struct App {
     pub should_quit: bool,
     /// `r` was pressed once with unsaved edits; the next `r` discards them.
     confirm_refresh: bool,
+    /// `q` (or Ctrl+C) was pressed with unsaved edits; the next one quits anyway.
+    confirm_quit: bool,
+    /// `g` was pressed with unsaved edits; the next `g` launches the saved order.
+    confirm_launch: bool,
+    /// GitHub/Git mod folder armed by a first `X`; a second `X` on the same row deletes it.
+    confirm_delete: Option<PathBuf>,
+    /// The mod the info pane was last scrolled for; a new selection starts at the top.
+    info_path: Option<PathBuf>,
     pub warning_scroll: u16,
     pub info_scroll: u16,
     pub info_area: Rect,
@@ -167,7 +175,12 @@ impl App {
         }
         Self {
             session,
-            screen: Screen::ImageWarning,
+            // Once, for a new user; later launches note it in the status bar instead.
+            screen: if first_run {
+                Screen::ImageWarning
+            } else {
+                Screen::Main
+            },
             pane: Pane::Inactive,
             input_mode: InputMode::Normal,
             settings_field: SettingsField::GameInstall,
@@ -179,6 +192,10 @@ impl App {
             search: String::new(),
             should_quit: false,
             confirm_refresh: false,
+            confirm_quit: false,
+            confirm_launch: false,
+            confirm_delete: None,
+            info_path: None,
             warning_scroll: 0,
             info_scroll: 0,
             info_area: Rect::default(),
@@ -492,6 +509,16 @@ impl App {
         self.session.set_user_order_rule(&pid, other, before, on);
     }
 
+    fn quit(&mut self, armed: bool) {
+        if self.session.dirty && !armed {
+            self.confirm_quit = true;
+            self.session.status =
+                "Unsaved changes: press q again to quit without saving, or w to save".into();
+        } else {
+            self.should_quit = true;
+        }
+    }
+
     fn launch_rimworld(&mut self) {
         self.session.launch();
     }
@@ -602,14 +629,27 @@ impl App {
         }
     }
 
-    fn uninstall_github_selected(&mut self) {
+    fn uninstall_github_selected(&mut self, armed: Option<PathBuf>) {
         let Some(p) = self.selected_github_path() else {
             self.session.status = "GitHub: no tracked mod selected".into();
             return;
         };
+        if !self.delete_confirmed(p.clone(), armed) {
+            return;
+        }
         self.session.github_uninstall(&p);
         let len = self.session.github_mods.mods.len();
         clamp_list(&mut self.github_selected, &mut self.github_state, len);
+    }
+
+    /// True on the second `X` for the same folder; the first one arms it and says what will happen.
+    fn delete_confirmed(&mut self, path: PathBuf, armed: Option<PathBuf>) -> bool {
+        if armed.as_ref() == Some(&path) {
+            return true;
+        }
+        self.session.status = format!("Press X again to delete {} from disk", path.display());
+        self.confirm_delete = Some(path);
+        false
     }
 
     // ---- git overlay ------------------------------------------------------
@@ -661,11 +701,14 @@ impl App {
         self.session.git_pull_updates();
     }
 
-    fn uninstall_git_selected(&mut self) {
+    fn uninstall_git_selected(&mut self, armed: Option<PathBuf>) {
         let Some(p) = self.selected_git_item().map(|i| i.path.clone()) else {
             self.session.status = "Git: no cloned mod selected".into();
             return;
         };
+        if !self.delete_confirmed(p.clone(), armed) {
+            return;
+        }
         self.session.git_uninstall(&p);
         let len = self.session.git_items.len();
         clamp_list(&mut self.git_selected, &mut self.git_state, len);
@@ -845,10 +888,8 @@ impl App {
                 self.input_mode = InputMode::Normal;
                 self.clamp_selection();
             }
-            KeyCode::Enter => {
-                self.input_mode = InputMode::Normal;
-                self.toggle_selected();
-            }
+            // Finish filtering only; Enter again toggles, so a broad query can't flip the top match.
+            KeyCode::Enter => self.input_mode = InputMode::Normal,
             KeyCode::Backspace => {
                 self.search.pop();
                 self.selected_inactive = 0;
@@ -972,17 +1013,19 @@ impl App {
     fn handle_main_key(&mut self, key: KeyEvent) {
         let refresh_armed = std::mem::take(&mut self.confirm_refresh);
         let unsubscribe_armed = std::mem::take(&mut self.confirm_unsubscribe);
+        let quit_armed = std::mem::take(&mut self.confirm_quit);
+        let launch_armed = std::mem::take(&mut self.confirm_launch);
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('j') => self.reorder_active(1),
                 KeyCode::Char('k') => self.reorder_active(-1),
-                KeyCode::Char('c') => self.should_quit = true,
+                KeyCode::Char('c') => self.quit(quit_armed),
                 _ => {}
             }
             return;
         }
         match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('q') => self.quit(quit_armed),
             KeyCode::Tab => {
                 self.pane = match self.pane {
                     Pane::Inactive => Pane::Active,
@@ -1002,6 +1045,12 @@ impl App {
             KeyCode::Char('w') => self.save_mods_config(),
             KeyCode::Char('l') | KeyCode::Char('i') => self.start_import(),
             KeyCode::Char('e') => self.start_export(),
+            KeyCode::Char('g') if self.session.dirty && !launch_armed => {
+                self.confirm_launch = true;
+                self.session.status =
+                    "Unsaved changes: press g again to run the saved load order, or w to save first"
+                        .into();
+            }
             KeyCode::Char('g') => self.launch_rimworld(),
             KeyCode::Char('t') => self.toggle_user_load_top(),
             KeyCode::Char('R') => self.start_rule_prompt(),
@@ -1281,6 +1330,7 @@ impl App {
     }
 
     fn handle_github_list_key(&mut self, key: KeyEvent) {
+        let delete_armed = self.confirm_delete.take();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.close_github(),
             KeyCode::Char('/') | KeyCode::Char('h') => {
@@ -1293,7 +1343,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('u') => self.start_github_update_selected(),
             KeyCode::Char('c') => self.start_github_check(true),
             KeyCode::Char('a') => self.toggle_github_auto_update(),
-            KeyCode::Char('X') => self.uninstall_github_selected(),
+            KeyCode::Char('X') => self.uninstall_github_selected(delete_armed),
             _ => {}
         }
     }
@@ -1372,6 +1422,7 @@ impl App {
     }
 
     fn handle_git_list_key(&mut self, key: KeyEvent) {
+        let delete_armed = self.confirm_delete.take();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.close_git(),
             KeyCode::Char('/') | KeyCode::Char('G') => {
@@ -1384,7 +1435,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('u') => self.start_git_pull_selected(),
             KeyCode::Char('c') => self.start_git_check(),
             KeyCode::Char('A') => self.start_git_pull_updates(),
-            KeyCode::Char('X') => self.uninstall_git_selected(),
+            KeyCode::Char('X') => self.uninstall_git_selected(delete_armed),
             _ => {}
         }
     }
@@ -1492,6 +1543,14 @@ fn run_loop(
         }
         if app.should_quit {
             break;
+        }
+        // Wheel, `]` or a shorter recheck must not scroll the problems pane past its last line.
+        let last_issue = u16::try_from(app.issues.len().saturating_sub(1)).unwrap_or(u16::MAX);
+        app.warning_scroll = app.warning_scroll.min(last_issue);
+        let selected = app.selected_path();
+        if selected != app.info_path {
+            app.info_scroll = 0;
+            app.info_path = selected;
         }
     }
     Ok(())

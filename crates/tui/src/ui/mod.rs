@@ -5,7 +5,7 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::{App, InputMode, Pane, PathPromptKind, Screen};
-use rimdeck_core::issues::Severity;
+use rimdeck_core::issues::{self, Severity};
 use rimdeck_core::settings::SettingsField;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -91,6 +91,7 @@ fn severity_glyph(severity: Option<Severity>) -> Span<'static> {
     match severity {
         Some(Severity::Error) => Span::styled("●", Style::new().fg(BRICK)),
         Some(Severity::Warning) => Span::styled("▲", Style::new().fg(OCHRE)),
+        Some(Severity::Version) => Span::styled("○", Style::new().fg(DUST)),
         None => Span::raw(" "),
     }
 }
@@ -332,11 +333,7 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, pane_kind: Pane) {
         for issue in &app.issues {
             worst
                 .entry(issue.package_id.as_str())
-                .and_modify(|w| {
-                    if issue.severity == Severity::Error {
-                        *w = Severity::Error;
-                    }
-                })
+                .and_modify(|w: &mut Severity| *w = (*w).min(issue.severity))
                 .or_insert(issue.severity);
         }
     }
@@ -412,22 +409,12 @@ fn source_tag(source: rimdeck_core::model::ModSource) -> &'static str {
 }
 
 fn draw_warnings(frame: &mut Frame, app: &App, area: Rect) {
-    let errors = app
-        .issues
-        .iter()
-        .filter(|i| i.severity == Severity::Error)
-        .count();
-    let heading = if app.issues.is_empty() {
+    let heading = if app.first_scan_pending() {
+        title("Reading mods…", String::new())
+    } else if app.issues.is_empty() {
         title("No problems found", String::new())
     } else {
-        title(
-            "Problems",
-            format!(
-                "{} and {}",
-                plural(errors, "error"),
-                plural(app.issues.len() - errors, "warning")
-            ),
-        )
+        title("Problems", issues::summary(&app.issues))
     };
     let lines: Vec<Line> = app
         .issues
@@ -491,7 +478,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
     ("Tab", "pane"),
     ("Enter", "on/off"),
     ("Ctrl+j/k", "reorder"),
-    ("t/b", "top/bottom"),
+    ("t/b", "pin top/bottom"),
     ("R", "rule"),
     ("s", "sort"),
     ("S", "mode"),
@@ -507,7 +494,7 @@ const HELP_KEYS: &[(&str, &str)] = &[
     ("G", "git"),
     ("U", "updates"),
     ("P", "packs"),
-    ("u", "steamcmd"),
+    ("u", "update"),
     ("r", "rescan"),
     ("/", "search"),
     ("p", "paths"),
@@ -1338,10 +1325,10 @@ mod tests {
         let help = help_plain();
         assert!(help.contains("Enter on/off"));
         assert!(help.contains("Ctrl+j/k reorder"));
-        assert!(help.contains("t/b top/bottom"));
+        assert!(help.contains("t/b pin top/bottom"));
         assert!(help.contains("n workshop"));
         assert!(help.contains("h github"));
         assert!(help.contains("G git"));
-        assert!(help.contains("u steamcmd"));
+        assert!(help.contains("u update"));
     }
 }

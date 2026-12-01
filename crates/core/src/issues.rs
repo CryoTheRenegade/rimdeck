@@ -3,10 +3,13 @@ use std::path::PathBuf;
 
 use crate::model::{mod_by_path, Mod};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Declared worst first, so sorting by severity puts errors on top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Error,
     Warning,
+    /// The mod doesn't list the game version. Often harmless, and so common it would bury warnings.
+    Version,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,25 @@ pub fn major_minor(version: &str) -> Option<String> {
     let major = parts.next().filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())?;
     let minor = parts.next().filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())?;
     Some(format!("{major}.{minor}"))
+}
+
+/// "1 error, 4 warnings and 612 version mismatches"; empty when there are no issues.
+pub fn summary(issues: &[Issue]) -> String {
+    let count = |sev| issues.iter().filter(|i| i.severity == sev).count();
+    let parts: Vec<String> = [
+        (count(Severity::Error), "error", "errors"),
+        (count(Severity::Warning), "warning", "warnings"),
+        (count(Severity::Version), "version mismatch", "version mismatches"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+    .collect();
+    match parts.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
 }
 
 pub fn check_issues(
@@ -76,7 +98,7 @@ pub fn check_issues(
                 && !m.supported_versions.iter().any(|s| s.trim() == v)
             {
                 issues.push(Issue {
-                    severity: Severity::Warning,
+                    severity: Severity::Version,
                     package_id: m.package_id.clone(),
                     message: format!(
                         "{} does not list RimWorld {v} (supports {})",
@@ -199,6 +221,25 @@ mod tests {
     }
 
     #[test]
+    fn summary_counts_each_severity() {
+        let issue = |severity| Issue {
+            severity,
+            package_id: String::new(),
+            message: String::new(),
+        };
+        assert_eq!(summary(&[]), "");
+        assert_eq!(summary(&[issue(Severity::Version)]), "1 version mismatch");
+        let all = [
+            issue(Severity::Error),
+            issue(Severity::Warning),
+            issue(Severity::Warning),
+            issue(Severity::Version),
+            issue(Severity::Version),
+        ];
+        assert_eq!(summary(&all), "1 error, 2 warnings and 2 version mismatches");
+    }
+
+    #[test]
     fn major_minor_parses_game_versions() {
         assert_eq!(major_minor("1.7.5014 rev1195").as_deref(), Some("1.7"));
         assert_eq!(major_minor("1.5").as_deref(), Some("1.5"));
@@ -221,6 +262,9 @@ mod tests {
         );
         let msgs: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
         assert!(msgs.iter().any(|m| m.contains("A does not list RimWorld 1.7")));
+        assert!(issues
+            .iter()
+            .any(|i| i.severity == Severity::Version && i.message.contains("1.7")));
         assert!(msgs.iter().any(|m| m.contains("installed 2 times (Local, Workshop)")));
         assert!(!msgs.iter().any(|m| m.starts_with("Ok ")));
     }

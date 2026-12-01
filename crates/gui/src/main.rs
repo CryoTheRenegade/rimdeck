@@ -18,7 +18,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Subscription, Task};
 
-use rimdeck_core::issues::Severity;
+use rimdeck_core::issues::{self, Severity};
 use rimdeck_core::model::{Mod, ModSource};
 use rimdeck_core::session::{self, Session};
 use rimdeck_core::settings::{Settings, SettingsField, SortMode, SteamBackend};
@@ -42,6 +42,8 @@ fn main() -> iced::Result {
             min_size: Some(iced::Size::new(1000.0, 540.0)),
             // Rendered from assets/icon.svg; lives in this crate so the published package has it.
             icon: iced::window::icon::from_file_data(include_bytes!("../icon-256.png"), None).ok(),
+            // Closing asks first when the load order has unsaved edits (Message::CloseRequested).
+            exit_on_close_request: false,
             ..Default::default()
         })
         .run()
@@ -92,6 +94,10 @@ struct Gui {
     tools_open: bool,
     /// "Deactivate all mods" was pressed once; the next press clears the load order.
     confirm_clear: bool,
+    /// Run game was pressed with unsaved edits; the next press launches the saved order.
+    confirm_launch: bool,
+    /// The window was closed with unsaved edits; closing again discards them.
+    confirm_close: bool,
 }
 
 /// Keyboard shortcuts on the Mods tab.
@@ -99,7 +105,7 @@ struct Gui {
 enum KeyCmd {
     /// Up/Down: select the previous/next mod in the selected mod's list.
     Step(isize),
-    /// Ctrl+Up/Down: move the selected active mod.
+    /// Ctrl+Up/Down (Ctrl+PageUp/PageDown/Home/End for bigger jumps): move the selected active mod.
     Move(isize),
     /// Enter: activate or deactivate the selected mod.
     Toggle,
@@ -107,16 +113,28 @@ enum KeyCmd {
     Save,
 }
 
+const PAGE: isize = 20;
+const FAR: isize = isize::MAX / 2;
+
 fn key_cmd(event: keyboard::Event) -> Option<KeyCmd> {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
     };
     let ctrl = modifiers.command();
     match key.as_ref() {
+        // step and move_active clamp at the ends, so "far" means first or last.
         Key::Named(Named::ArrowUp) if ctrl => Some(KeyCmd::Move(-1)),
         Key::Named(Named::ArrowDown) if ctrl => Some(KeyCmd::Move(1)),
+        Key::Named(Named::PageUp) if ctrl => Some(KeyCmd::Move(-PAGE)),
+        Key::Named(Named::PageDown) if ctrl => Some(KeyCmd::Move(PAGE)),
+        Key::Named(Named::Home) if ctrl => Some(KeyCmd::Move(-FAR)),
+        Key::Named(Named::End) if ctrl => Some(KeyCmd::Move(FAR)),
         Key::Named(Named::ArrowUp) => Some(KeyCmd::Step(-1)),
         Key::Named(Named::ArrowDown) => Some(KeyCmd::Step(1)),
+        Key::Named(Named::PageUp) => Some(KeyCmd::Step(-PAGE)),
+        Key::Named(Named::PageDown) => Some(KeyCmd::Step(PAGE)),
+        Key::Named(Named::Home) => Some(KeyCmd::Step(-FAR)),
+        Key::Named(Named::End) => Some(KeyCmd::Step(FAR)),
         Key::Named(Named::Enter) => Some(KeyCmd::Toggle),
         Key::Character("s") if ctrl => Some(KeyCmd::Save),
         _ => None,
@@ -126,6 +144,7 @@ fn key_cmd(event: keyboard::Event) -> Option<KeyCmd> {
 #[derive(Debug, Clone)]
 enum Message {
     Tick,
+    CloseRequested(iced::window::Id),
     Key(KeyCmd),
     /// Enter in a mod search box: select the first match (`true` = active list).
     SearchSubmit(bool),
@@ -279,6 +298,8 @@ impl Gui {
             rule_input: String::new(),
             tools_open: false,
             confirm_clear: false,
+            confirm_launch: false,
+            confirm_close: false,
         };
         if view == View::Settings {
             gui.open_settings();
@@ -293,7 +314,10 @@ impl Gui {
 
     fn subscription(&self) -> Subscription<Message> {
         // Only keys no widget used (a focused text box keeps its own Enter/arrows).
-        let keys = keyboard::listen().filter_map(|e| key_cmd(e).map(Message::Key));
+        let keys = Subscription::batch([
+            keyboard::listen().filter_map(|e| key_cmd(e).map(Message::Key)),
+            iced::window::close_requests().map(Message::CloseRequested),
+        ]);
         if self.session.is_busy() {
             Subscription::batch([
                 keys,
@@ -322,7 +346,24 @@ impl Gui {
         if !matches!(message, Message::Tool(Tool::DeactivateAll) | Message::Tick) {
             self.confirm_clear = false;
         }
+        if !matches!(message, Message::Launch | Message::Tick) {
+            self.confirm_launch = false;
+        }
+        if !matches!(message, Message::CloseRequested(_) | Message::Tick) {
+            self.confirm_close = false;
+        }
         match message {
+            Message::CloseRequested(id) => {
+                if self.session.dirty && !self.confirm_close {
+                    self.confirm_close = true;
+                    self.session.status =
+                        "Unsaved load order: close the window again to discard it, or Save first"
+                            .into();
+                    Task::none()
+                } else {
+                    iced::window::close(id)
+                }
+            }
             Message::ImportList => Task::perform(
                 rfd::AsyncFileDialog::new()
                     .add_filter("Mod list", &["xml"])
@@ -487,8 +528,21 @@ impl Gui {
             Message::ImportPicked(None) | Message::ExportPicked(None) => {}
             Message::Select(p) => self.select(p),
             Message::Toggle(p) => {
-                s.toggle(&p);
-                self.select(p);
+                // Keep the selection in the list it was in, so Enter can toggle neighbours in a row.
+                let was_active = s.is_active(&p);
+                let list = self.visible(was_active);
+                let next = list.iter().position(|x| *x == p).and_then(|i| {
+                    list.get(i + 1)
+                        .or_else(|| i.checked_sub(1).and_then(|j| list.get(j)))
+                        .cloned()
+                });
+                self.session.toggle(&p);
+                if self.selected.as_ref() == Some(&p) {
+                    match next {
+                        Some(n) => self.select(n),
+                        None => self.selected = None,
+                    }
+                }
             }
             Message::InactiveSearch(q) => self.inactive_search = q,
             Message::ActiveSearch(q) => self.active_search = q,
@@ -509,7 +563,12 @@ impl Gui {
                 }
             }
             Message::Clear => s.clear_active(),
-            Message::Launch => s.launch(),
+            // The armed button's label says what the next press does.
+            Message::Launch if s.dirty && !self.confirm_launch => self.confirm_launch = true,
+            Message::Launch => {
+                self.confirm_launch = false;
+                s.launch();
+            }
             Message::FetchDbs => s.start_fetch(false),
             Message::UpdateSelected => {
                 if let Some(p) = &self.selected {
@@ -675,9 +734,20 @@ impl Gui {
             space::horizontal(),
             row(tools).spacing(6),
             more,
-            button("Run game")
-                .on_press(Message::Launch)
-                .style(theme::primary),
+            fixed_button(
+                if self.confirm_launch {
+                    "Run saved order?"
+                } else {
+                    "Run game"
+                },
+                150.0,
+            )
+            .on_press(Message::Launch)
+            .style(if self.confirm_launch {
+                theme::attention
+            } else {
+                theme::primary
+            }),
         ]
         .spacing(8)
         .padding([10, 12])
@@ -782,9 +852,10 @@ impl Gui {
         .spacing(8)
         .align_y(Alignment::Center);
         if active {
+            let movable = self.selected.as_ref().is_some_and(|p| s.is_active(p));
             header = header
-                .push(small_button("Move up", Message::MoveSelected(-1)))
-                .push(small_button("Move down", Message::MoveSelected(1)));
+                .push(small_button("Move up", movable.then_some(Message::MoveSelected(-1))))
+                .push(small_button("Move down", movable.then_some(Message::MoveSelected(1))));
         }
         column![
             header,
@@ -857,11 +928,7 @@ impl Gui {
         for issue in &self.session.issues {
             worst
                 .entry(issue.package_id.as_str())
-                .and_modify(|w| {
-                    if issue.severity == Severity::Error {
-                        *w = Severity::Error;
-                    }
-                })
+                .and_modify(|w: &mut Severity| *w = (*w).min(issue.severity))
                 .or_insert(issue.severity);
         }
         worst
@@ -896,7 +963,33 @@ impl Gui {
         };
         let mut col = column![].spacing(8).padding(16);
         if let Some(handle) = self.preview(m) {
-            col = col.push(image(handle).width(Length::Fill).height(180));
+            col = col.push(image(handle).width(Length::Fill).height(140));
+        }
+        // Actions sit right under the name so a tall preview or many issues never push them out of view.
+        let mut actions = row![button(if s.is_active(&m.path) {
+            "Deactivate"
+        } else {
+            "Activate"
+        })
+        .on_press(Message::Toggle(m.path.clone()))
+        .style(theme::primary)]
+        .spacing(8);
+        if s.can_update(&m.path) {
+            actions = actions.push(
+                button("Update")
+                    .on_press(Message::UpdateSelected)
+                    .style(theme::quiet),
+            );
+        }
+        if let Some(pfid) = &m.published_file_id {
+            actions = actions.push(
+                button("Open in Steam")
+                    .on_press(Message::OpenInSteam(pfid.clone()))
+                    .style(theme::quiet),
+            );
+            if s.settings.steam_backend == SteamBackend::Steamworks {
+                actions = actions.push(self.unsubscribe_button(pfid, &m.path));
+            }
         }
         col = col.push(
             column![
@@ -905,6 +998,7 @@ impl Gui {
             ]
             .spacing(2),
         );
+        col = col.push(actions.wrap().vertical_spacing(8));
         for issue in s.issues.iter().filter(|i| i.package_id == m.package_id) {
             let (glyph, color) = severity_glyph(Some(issue.severity));
             col = col.push(
@@ -937,29 +1031,16 @@ impl Gui {
                 .join(", ");
             col = col.push(field("Requires", deps));
         }
-        col = col.push(field("Folder", m.path.display().to_string()));
-        let is_active = s.is_active(&m.path);
+        // Folder paths have no spaces to break at, so give them the panel's full width.
         col = col.push(
-            row![
-                button(if is_active { "Deactivate" } else { "Activate" })
-                    .on_press(Message::Toggle(m.path.clone()))
-                    .style(theme::primary),
-                button("Update")
-                    .on_press(Message::UpdateSelected)
-                    .style(theme::quiet),
+            column![
+                text("Folder").size(13).color(theme::DUST),
+                text(m.path.display().to_string())
+                    .size(12)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             ]
-            .spacing(8),
+            .spacing(2),
         );
-        if let Some(pfid) = &m.published_file_id {
-            let mut steam_row = row![button("Open in Steam")
-                .on_press(Message::OpenInSteam(pfid.clone()))
-                .style(theme::subtle)]
-            .spacing(8);
-            if s.settings.steam_backend == SteamBackend::Steamworks {
-                steam_row = steam_row.push(self.unsubscribe_button(pfid, &m.path));
-            }
-            col = col.push(steam_row);
-        }
         col = col.push(self.rules_editor(m));
         if !m.description.is_empty() {
             col = col
@@ -1044,8 +1125,8 @@ impl Gui {
                     .on_submit(Message::RuleAdd { before: false })
                     .padding(5)
                     .size(13),
-                small_button("Load after it", Message::RuleAdd { before: false }),
-                small_button("Load before it", Message::RuleAdd { before: true }),
+                small_button("Load after it", Some(Message::RuleAdd { before: false })),
+                small_button("Load before it", Some(Message::RuleAdd { before: true })),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -1068,20 +1149,12 @@ impl Gui {
 
     fn issues_panel(&self) -> Element<'_, Message> {
         let s = &self.session;
-        let errors = s
-            .issues
-            .iter()
-            .filter(|i| i.severity == Severity::Error)
-            .count();
-        let warnings = s.issues.len() - errors;
-        let summary = if s.issues.is_empty() {
+        let summary = if s.first_scan_pending() {
+            "Reading mods…".to_string()
+        } else if s.issues.is_empty() {
             "No problems found in the load order.".to_string()
         } else {
-            format!(
-                "{} and {}. Click one to find the mod.",
-                plural(errors, "error"),
-                plural(warnings, "warning")
-            )
+            format!("{}. Click one to find the mod.", issues::summary(&s.issues))
         };
         let lines = s.issues.iter().map(|i| {
             let (glyph, color) = severity_glyph(Some(i.severity));
@@ -1133,9 +1206,12 @@ impl Gui {
         let s = &self.session;
         let mut form = column![
             text("Settings").size(24).font(theme::SEMIBOLD),
-            text("Instance: a new name creates one, an existing name switches to it, and -name deletes it.")
-                .size(13)
-                .color(theme::DUST),
+            text(format!(
+                "Instance: a new name creates one, an existing name switches to it, and -name deletes it. Now: {}.",
+                s.settings.field_display(SettingsField::Instance)
+            ))
+            .size(13)
+            .color(theme::DUST),
         ]
         .spacing(12)
         .padding(20)
@@ -1153,7 +1229,18 @@ impl Gui {
                 .get(&f)
                 .map(String::as_str)
                 .unwrap_or("");
-            let mut input = text_input(f.label(), value)
+            // Shows auto-detected and environment values that an empty box would hide.
+            let shown = s.settings.field_display(f);
+            let hint = if matches!(
+                f,
+                SettingsField::SteamCmdPath | SettingsField::SteamApiKey | SettingsField::GithubToken
+            ) && !shown.is_empty()
+            {
+                shown
+            } else {
+                f.label().to_string()
+            };
+            let mut input = text_input(&hint, value)
                 .on_input(move |v| Message::SettingsEdit(f, v))
                 .on_submit(Message::SaveSettings)
                 .padding(6)
@@ -1246,9 +1333,9 @@ fn fixed_button(label: &str, width: f32) -> iced::widget::Button<'_, Message> {
     .width(width)
 }
 
-fn small_button(label: &str, msg: Message) -> Element<'_, Message> {
+fn small_button(label: &str, msg: Option<Message>) -> Element<'_, Message> {
     button(text(label).size(13))
-        .on_press(msg)
+        .on_press_maybe(msg)
         .padding([3, 8])
         .style(theme::quiet)
         .into()
@@ -1259,15 +1346,8 @@ fn severity_glyph(severity: Option<Severity>) -> (&'static str, iced::Color) {
     match severity {
         Some(Severity::Error) => ("●", theme::BRICK),
         Some(Severity::Warning) => ("▲", theme::OCHRE),
+        Some(Severity::Version) => ("○", theme::DUST),
         None => ("", theme::DUST),
-    }
-}
-
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{n} {word}s")
     }
 }
 

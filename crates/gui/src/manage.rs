@@ -265,7 +265,7 @@ impl Gui {
         .spacing(8);
         let rows = s.git_items.iter().map(|item| {
             let status = match (&item.error, item.behind) {
-                _ if item.is_detached() => "detached".into(),
+                _ if item.is_detached() => "detached HEAD, switch to a branch to pull".into(),
                 (Some(e), _) => e.clone(),
                 (None, Some(0)) => "up to date".into(),
                 (None, Some(n)) => format!("{n} commit(s) behind"),
@@ -276,14 +276,16 @@ impl Gui {
                 item.origin, item.branch, item.short_sha
             ))
             .size(12)
-            .color(if item.has_update() || item.error.is_some() {
+            .color(if item.has_update() || item.error.is_some() || item.is_detached() {
                 WARN_COLOR
             } else {
                 DIM_COLOR
             });
             let actions = row![
                 button("Pull")
-                    .on_press(Message::GitPull(item.path.clone()))
+                    .on_press_maybe(
+                        (!item.is_detached()).then(|| Message::GitPull(item.path.clone()))
+                    )
                     .style(theme::quiet),
                 self.delete_button(&item.path, Message::GitDelete),
             ]
@@ -494,7 +496,8 @@ impl Gui {
         });
         column![
             header,
-            container(scrollable(column(rows).spacing(6))).max_height(260),
+            // The tab already scrolls; a nested capped list showed four rows over empty space.
+            column(rows).spacing(6),
         ]
         .spacing(8)
         .into()

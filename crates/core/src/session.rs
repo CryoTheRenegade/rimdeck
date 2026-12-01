@@ -17,7 +17,7 @@ use crate::github::{
     GithubUpdateItem, ReleaseCache,
 };
 use crate::gitmod::{self, GitJob, GitModInfo, GitMsg, GitReport};
-use crate::issues::{check_issues, Issue, Severity};
+use crate::issues::{check_issues, Issue};
 use crate::launch::{self, LaunchKind};
 use crate::lists;
 use crate::model::{resolve_mod, Mod, ModSource};
@@ -300,6 +300,11 @@ impl Session {
         true
     }
 
+    /// The mod list is still being read for the first time (nothing to check yet).
+    pub fn first_scan_pending(&self) -> bool {
+        self.scan_rx.is_some() && self.loaded_paths.is_none()
+    }
+
     pub fn is_busy(&self) -> bool {
         self.fetch_rx.is_some()
             || self.scan_rx.is_some()
@@ -547,8 +552,8 @@ impl Session {
             &self.missing_from_disk,
             self.game_version.as_deref(),
         );
-        // Hundreds of version warnings must not bury the errors.
-        self.issues.sort_by_key(|i| i.severity != Severity::Error);
+        // Hundreds of version mismatches must not bury errors and warnings.
+        self.issues.sort_by_key(|i| i.severity);
     }
 
     pub fn workshop_installed(&self, pfid: &str) -> bool {
@@ -753,7 +758,12 @@ impl Session {
     pub fn save_settings(&mut self) -> bool {
         match self.settings.save() {
             Ok(path) => {
-                self.reload();
+                // Same folders: keep unsaved load-order edits. New folders or instance: start fresh.
+                if self.loaded_paths == Some(scan_paths(&self.settings)) {
+                    self.rescan();
+                } else {
+                    self.reload();
+                }
                 self.maybe_auto_fetch();
                 self.maybe_auto_github();
                 self.status = format!("Saved settings to {}", path.display());
@@ -1121,6 +1131,15 @@ impl Session {
     }
 
     /// Update one mod from wherever it came from: GitHub release, git clone, or SteamCMD.
+    /// Whether `update_mod` has a source to update from (GitHub, git clone or Workshop).
+    pub fn can_update(&self, path: &Path) -> bool {
+        self.github_mods.by_path(path).is_some()
+            || self
+                .mod_ref(path)
+                .is_some_and(|m| m.source == ModSource::Local && gitmod::is_git_repo(&m.path))
+            || self.published_file_id(path).is_some()
+    }
+
     pub fn update_mod(&mut self, path: &Path) {
         if let Some(entry) = self.github_mods.by_path(path).cloned() {
             self.enqueue_github(GithubJob::Update {

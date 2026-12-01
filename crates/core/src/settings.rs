@@ -505,7 +505,7 @@ impl SettingsField {
             Self::SortMode => "Sort mode",
             Self::SteamBackend => "Workshop via",
             Self::SteamCmdPath => "SteamCMD",
-            Self::SteamApiKey => "API key",
+            Self::SteamApiKey => "Steam API key",
             Self::GithubToken => "GitHub token",
         }
     }
