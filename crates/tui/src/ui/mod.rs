@@ -1249,7 +1249,7 @@ fn draw_path_prompt(frame: &mut Frame, app: &App) {
     );
 }
 
-fn draw_help(frame: &mut Frame, app: &App) {
+fn draw_help(frame: &mut Frame, app: &mut App) {
     let area = centered(frame.area(), 76, 40);
     frame.render_widget(Clear, area);
     let text = "\
@@ -1293,10 +1293,11 @@ Esc to close.
 ";
     // Short terminals clip the text; j/k and PageUp/PageDown scroll it, stopping at the end.
     let last = (text.lines().count() as u16).saturating_sub(area.height.saturating_sub(2));
+    app.help_scroll = app.help_scroll.min(last);
     frame.render_widget(
         Paragraph::new(text)
             .alignment(Alignment::Left)
-            .scroll((app.help_scroll.min(last), 0))
+            .scroll((app.help_scroll, 0))
             .block(
                 Block::default()
                     .title(" Help ")

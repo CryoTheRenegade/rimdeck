@@ -187,6 +187,9 @@ enum Message {
     Nav(View),
     SettingsEdit(SettingsField, String),
     SaveSettings,
+    /// Enter in a settings box: saves, but never confirms the drop-load-order warning
+    /// (a held Enter repeats and would confirm its own warning).
+    SubmitSettings,
     ImportList,
     ExportList,
     ImportPicked(Option<PathBuf>),
@@ -368,7 +371,10 @@ impl Gui {
         if !matches!(message, Message::Launch | Message::Tick) {
             self.confirm_launch = false;
         }
-        if !matches!(message, Message::SaveSettings | Message::Tick) {
+        if !matches!(
+            message,
+            Message::SaveSettings | Message::SubmitSettings | Message::Tick
+        ) {
             self.confirm_settings = false;
         }
         match message {
@@ -599,6 +605,15 @@ impl Gui {
             Message::Select(p) => self.select(p),
             Message::Toggle(p) => {
                 s.toggle(&p);
+                // As with an issue jump, a filter on the destination list must not hide the mod.
+                let active = self.session.is_active(&p);
+                if !self.visible(active).contains(&p) {
+                    if active {
+                        self.active_search.clear();
+                    } else {
+                        self.inactive_search.clear();
+                    }
+                }
                 self.select(p);
             }
             Message::InactiveSearch(q) => self.inactive_search = q,
@@ -673,6 +688,8 @@ impl Gui {
             Message::SettingsEdit(field, value) => {
                 self.settings_draft.insert(field, value);
             }
+            Message::SubmitSettings if self.confirm_settings => {}
+            Message::SubmitSettings => self.apply(Message::SaveSettings),
             Message::SaveSettings => {
                 // Only edited fields, decided before any setter runs: setting Game install fills a
                 // blank Local mods, which an unchanged blank draft must not then clear.
@@ -1310,7 +1327,7 @@ impl Gui {
             };
             let mut input = text_input(&hint, value)
                 .on_input(move |v| Message::SettingsEdit(f, v))
-                .on_submit(Message::SaveSettings)
+                .on_submit(Message::SubmitSettings)
                 .padding(6)
                 .size(14);
             if matches!(f, SettingsField::SteamApiKey | SettingsField::GithubToken) {

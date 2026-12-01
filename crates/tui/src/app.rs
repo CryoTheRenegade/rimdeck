@@ -765,15 +765,15 @@ impl App {
                     }
                 }
                 Screen::Help => {
-                    // shortcut: 60 is above the help text's line count; draw_help clamps to the end.
-                    let step: i32 = match key.code {
+                    // draw_help clamps this to the last line, so scrolling back responds at once.
+                    let step: i16 = match key.code {
                         KeyCode::Down | KeyCode::Char('j') => 1,
                         KeyCode::Up | KeyCode::Char('k') => -1,
                         KeyCode::PageDown => 10,
                         KeyCode::PageUp => -10,
                         _ => 0,
                     };
-                    self.help_scroll = (i32::from(self.help_scroll) + step).clamp(0, 60) as u16;
+                    self.help_scroll = self.help_scroll.saturating_add_signed(step);
                     if matches!(
                         key.code,
                         KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
@@ -1009,7 +1009,9 @@ impl App {
             }
             KeyCode::Char('s') if self.session.dirty && self.session.settings_change_reloads() => {
                 self.confirm_settings_save = true;
-                self.session.status = "These settings reload the mod list and drop your unsaved load order: press y to save anyway".into();
+                self.session.status =
+                    "y saves anyway: these settings reload the mod list and drop the unsaved load order"
+                        .into();
             }
             KeyCode::Char('s') => self.save_settings(),
             KeyCode::Char('y') if settings_save_armed => self.save_settings(),
@@ -1059,8 +1061,12 @@ impl App {
             KeyCode::Char('y') => {
                 // Only the mod still selected: a mouse click may have moved the selection.
                 let selected = self.selected_mod().and_then(|m| m.published_file_id.clone());
-                if let Some(id) = unsubscribe_armed.filter(|id| Some(id) == selected.as_ref()) {
-                    self.session.unsubscribe_workshop(vec![id]);
+                match unsubscribe_armed {
+                    Some(id) if Some(&id) == selected.as_ref() => {
+                        self.session.unsubscribe_workshop(vec![id]);
+                    }
+                    Some(_) => self.session.status = "Selection changed; nothing unsubscribed".into(),
+                    None => {}
                 }
             }
             // After Enter ends a search the filter stays; Esc brings the full lists back.
@@ -1370,8 +1376,12 @@ impl App {
             }
             KeyCode::Char('y') => {
                 let selected = self.selected_update().map(|(id, _)| id);
-                if let Some(id) = unsubscribe_armed.filter(|id| Some(id) == selected.as_ref()) {
-                    self.session.unsubscribe_workshop(vec![id]);
+                match unsubscribe_armed {
+                    Some(id) if Some(&id) == selected.as_ref() => {
+                        self.session.unsubscribe_workshop(vec![id]);
+                    }
+                    Some(_) => self.session.status = "Selection changed; nothing unsubscribed".into(),
+                    None => {}
                 }
             }
             _ => {}
@@ -1402,8 +1412,10 @@ impl App {
             }
             KeyCode::Char('y') => {
                 let selected = self.selected_github_path();
-                if let Some(p) = delete_armed.filter(|p| Some(p) == selected.as_ref()) {
-                    self.uninstall_github(&p);
+                match delete_armed {
+                    Some(p) if Some(&p) == selected.as_ref() => self.uninstall_github(&p),
+                    Some(_) => self.session.status = "Selection changed; nothing deleted".into(),
+                    None => {}
                 }
             }
             _ => {}
@@ -1506,8 +1518,10 @@ impl App {
             }
             KeyCode::Char('y') => {
                 let selected = self.selected_git_item().map(|i| i.path.clone());
-                if let Some(p) = delete_armed.filter(|p| Some(p) == selected.as_ref()) {
-                    self.uninstall_git(&p);
+                match delete_armed {
+                    Some(p) if Some(&p) == selected.as_ref() => self.uninstall_git(&p),
+                    Some(_) => self.session.status = "Selection changed; nothing deleted".into(),
+                    None => {}
                 }
             }
             _ => {}
