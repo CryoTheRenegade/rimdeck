@@ -524,9 +524,24 @@ fn check_many(paths: &[PathBuf], tx: &Sender<GitMsg>) -> GitReport {
     GitReport::Checked { items }
 }
 
+/// Where a detached clone keeps the remote's current default branch. rimdeck's own ref, so a
+/// fetch the user runs at the same time (which rewrites FETCH_HEAD) can't change the target.
+const UPSTREAM_REF: &str = "refs/rimdeck/upstream";
+
+/// Detached clones skip the configured fetch (a deleted old default branch would abort it)
+/// and fetch only the remote's current HEAD into UPSTREAM_REF.
+fn fetch_for(path: &Path, detached: bool) -> Result<String> {
+    if detached {
+        git_output(path, &["fetch", "origin", &format!("+HEAD:{UPSTREAM_REF}")])
+    } else {
+        git_output(path, &["fetch", "--prune", "origin"])
+    }
+}
+
 fn check_one(path: &Path) -> GitCheckResult {
     let (origin, branch, short_sha) = read_git_dir(path).unwrap_or_default();
-    if let Err(e) = git_output(path, &["fetch", "--prune", "origin"]) {
+    let detached = branch.is_empty() || branch == "HEAD";
+    if let Err(e) = fetch_for(path, detached) {
         return GitCheckResult {
             path: path.to_path_buf(),
             origin,
@@ -536,12 +551,9 @@ fn check_one(path: &Path) -> GitCheckResult {
             error: Some(e.to_string()),
         };
     }
-    let behind = if branch.is_empty() || branch == "HEAD" {
-        // Detached: compare with the remote's current default branch, fetched by name so a
-        // single-branch clone and a stale origin/HEAD can't point at an old default.
-        git_output(path, &["fetch", "origin", "HEAD"])
-            .ok()
-            .and_then(|_| count_ahead(path, "HEAD", "FETCH_HEAD"))
+    let behind = if detached {
+        // Compared with the remote's current default branch, whatever the clone's refspecs say.
+        count_ahead(path, "HEAD", UPSTREAM_REF)
     } else {
         commits_behind(path, &branch)
     };
@@ -578,14 +590,14 @@ fn pull_many(paths: &[PathBuf], tx: &Sender<GitMsg>) -> GitReport {
 }
 
 fn pull_one(path: &Path) -> Result<String> {
-    git_output(path, &["fetch", "--prune", "origin"])?;
-    if git_output(path, &["symbolic-ref", "-q", "HEAD"]).is_ok() {
-        git_output(path, &["pull", "--ff-only"])?;
+    let detached = git_output(path, &["symbolic-ref", "-q", "HEAD"]).is_err();
+    fetch_for(path, detached)?;
+    if detached {
+        // Cloned at a commit: fast-forward to the remote's current default branch, the same
+        // commit check_one counts against. Not an ancestor -> git refuses, nothing moves.
+        git_output(path, &["merge", "--ff-only", UPSTREAM_REF])?;
     } else {
-        // Detached (cloned at a commit): fast-forward to the remote's current default branch,
-        // the same commit check_one counts against. Not an ancestor -> git refuses, nothing moves.
-        git_output(path, &["fetch", "origin", "HEAD"])?;
-        git_output(path, &["merge", "--ff-only", "FETCH_HEAD"])?;
+        git_output(path, &["pull", "--ff-only"])?;
     }
     git_output(path, &["rev-parse", "--short", "HEAD"])
 }

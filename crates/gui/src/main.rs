@@ -110,8 +110,8 @@ struct Gui {
     confirm_settings: bool,
     /// The save-before-closing dialog is open; further close clicks wait for it.
     close_asking: bool,
-    /// Missing-mod count the open close dialog quoted; Yes only saves if it still holds.
-    close_missing: usize,
+    /// Missing mods the open close dialog quoted; Yes only saves if they are still the same.
+    close_missing: Vec<String>,
 }
 
 /// Keyboard shortcuts on the Mods tab.
@@ -321,7 +321,7 @@ impl Gui {
             confirm_clear: false,
             confirm_launch: false,
             close_asking: false,
-            close_missing: 0,
+            close_missing: Vec::new(),
             confirm_settings: false,
             confirm_save: false,
         };
@@ -422,7 +422,7 @@ impl Gui {
             Message::CloseRequested(_) if self.close_asking => Task::none(),
             Message::CloseRequested(id) if self.session.dirty => {
                 self.close_asking = true;
-                self.close_missing = self.session.missing_from_disk.len();
+                self.close_missing = self.session.missing_from_disk.clone();
                 // Plain Yes/No/Cancel: on Windows rfd drops custom button labels without an extra feature.
                 let dialog = rfd::AsyncMessageDialog::new()
                     .set_level(rfd::MessageLevel::Warning)
@@ -448,8 +448,8 @@ impl Gui {
             Message::CloseAnswer(id, answer) => {
                 self.close_asking = false;
                 match answer {
-                    Some(true) if self.session.missing_from_disk.len() != self.close_missing => {
-                        self.session.status = "More mods went missing while the dialog was open, so nothing was saved. Close again to see the new count.".into();
+                    Some(true) if self.session.missing_from_disk != self.close_missing => {
+                        self.session.status = "The missing mods changed while the dialog was open, so nothing was saved. Close again to see the new list.".into();
                         Task::none()
                     }
                     Some(true) => {
