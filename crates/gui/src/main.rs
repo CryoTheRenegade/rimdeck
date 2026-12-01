@@ -504,7 +504,11 @@ impl Gui {
                 .or_else(|| i.checked_sub(1).and_then(|j| list.get(j)))
                 .cloned()
         });
+        let was_active = self.session.is_active(&p);
         self.session.toggle(&p);
+        if self.session.is_active(&p) == was_active {
+            return; // refused (a reload is running): stay on this mod so a retry hits it
+        }
         match next {
             Some(n) => self.select(n),
             // The list's last match: follow the mod so it stays selected and in view.

@@ -581,12 +581,15 @@ impl Session {
     /// A reload that replaces the list (Reload, or a settings change) is running, so an edit
     /// made now would be silently thrown away when it lands. Says so in the status.
     fn edits_blocked(&mut self) -> bool {
-        let replacing = self.scan_rx.is_some()
-            && (!self.scan_keeps_edits || self.pending_reload == Some(false));
+        let replacing = self.replacing_list();
         if replacing {
             self.status = "Wait for the mod list to finish loading, then try again".into();
         }
         replacing
+    }
+
+    fn replacing_list(&self) -> bool {
+        self.scan_rx.is_some() && (!self.scan_keeps_edits || self.pending_reload == Some(false))
     }
 
     fn mark_changed(&mut self, status: &str) {
@@ -1106,6 +1109,8 @@ impl Session {
     }
 
     fn apply_collection(&mut self, ids: &[String]) {
+        // A reload replacing the list would drop these activations; it applies them after.
+        let defer = self.replacing_list();
         let mut activated = 0;
         let mut missing = Vec::new();
         for id in ids {
@@ -1115,6 +1120,9 @@ impl Session {
                 .find(|m| m.published_file_id.as_deref() == Some(id.as_str()))
                 .map(|m| m.path.clone());
             match found {
+                Some(path) if !self.is_active(&path) && defer => {
+                    self.pending_path_activate.insert(path);
+                }
                 Some(path) if !self.is_active(&path) => {
                     self.inactive_paths.retain(|p| p != &path);
                     self.active_paths.push(path);
