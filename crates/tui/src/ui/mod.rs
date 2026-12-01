@@ -17,7 +17,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
         Screen::Help => {
             draw_main(frame, app);
-            draw_help(frame);
+            draw_help(frame, app);
         }
         Screen::Workshop => {
             draw_main(frame, app);
@@ -49,6 +49,20 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     if app.input_mode == InputMode::FileExplorer {
         draw_file_explorer(frame, app);
+    }
+    // Overlays cover the footer, so keep the status (and any "press y" prompt) on the last row.
+    if app.screen != Screen::Main && !app.status.is_empty() {
+        let area = frame.area();
+        let row = Rect {
+            y: area.bottom().saturating_sub(1),
+            height: area.height.min(1),
+            ..area
+        };
+        frame.render_widget(Clear, row);
+        frame.render_widget(
+            Paragraph::new(format!(" {}", app.status)).style(Style::new().fg(PARCHMENT).bg(PLATE)),
+            row,
+        );
     }
 }
 
@@ -1235,7 +1249,7 @@ fn draw_path_prompt(frame: &mut Frame, app: &App) {
     );
 }
 
-fn draw_help(frame: &mut Frame) {
+fn draw_help(frame: &mut Frame, app: &App) {
     let area = centered(frame.area(), 76, 40);
     frame.render_widget(Clear, area);
     let text = "\
@@ -1277,10 +1291,18 @@ rimdeck — RimSort-style RimWorld mod manager
 
 Esc to close.
 ";
+    // Short terminals clip the text; j/k and PageUp/PageDown scroll it, stopping at the end.
+    let last = (text.lines().count() as u16).saturating_sub(area.height.saturating_sub(2));
     frame.render_widget(
         Paragraph::new(text)
             .alignment(Alignment::Left)
-            .block(Block::default().title(" Help ").borders(Borders::ALL)),
+            .scroll((app.help_scroll.min(last), 0))
+            .block(
+                Block::default()
+                    .title(" Help ")
+                    .title_bottom(" j/k scroll ")
+                    .borders(Borders::ALL),
+            ),
         area,
     );
 }
@@ -1299,6 +1321,20 @@ fn centered(area: Rect, percent_x: u16, height: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_keeps_status_on_last_row() {
+        // Default settings have no game folder, so start() returns before any scan or file write.
+        let mut app = App::new(rimdeck_core::settings::Settings::default());
+        app.screen = Screen::Github;
+        app.session.status = "Press y to delete C:/Mods/A from disk".into();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let last: String = (0..100).map(|x| buf[(x, 23)].symbol()).collect();
+        assert!(last.contains("Press y to delete"), "{last}");
+    }
 
     #[test]
     fn wrap_count_fits_on_one_line() {

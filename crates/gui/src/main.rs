@@ -97,6 +97,8 @@ struct Gui {
     confirm_clear: bool,
     /// Run game was pressed with unsaved edits; the next press launches the saved order.
     confirm_launch: bool,
+    /// Save settings was pressed while the change would drop unsaved load-order edits.
+    confirm_settings: bool,
     /// The save-before-closing dialog is open; further close clicks wait for it.
     close_asking: bool,
 }
@@ -303,6 +305,7 @@ impl Gui {
             confirm_clear: false,
             confirm_launch: false,
             close_asking: false,
+            confirm_settings: false,
         };
         if view == View::Settings {
             gui.open_settings();
@@ -364,6 +367,9 @@ impl Gui {
         }
         if !matches!(message, Message::Launch | Message::Tick) {
             self.confirm_launch = false;
+        }
+        if !matches!(message, Message::SaveSettings | Message::Tick) {
+            self.confirm_settings = false;
         }
         match message {
             Message::CloseRequested(_) if self.close_asking => Task::none(),
@@ -453,9 +459,11 @@ impl Gui {
             }
             Message::SearchSubmit(active) => {
                 let first = self.visible(active).into_iter().next();
-                if let Some(p) = first {
-                    self.select(p);
-                }
+                let Some(p) = first else {
+                    // No match: stay in the box rather than aim Enter at a hidden selection.
+                    return Task::none();
+                };
+                self.select(p);
                 // Leave the box so the next Enter toggles the selection instead of resubmitting.
                 Task::batch([
                     self.reveal(),
@@ -463,7 +471,8 @@ impl Gui {
                 ])
             }
             other => {
-                let reveal = matches!(other, Message::MoveSelected(_));
+                // A toggled mod lands in the other list, often far down it.
+                let reveal = matches!(other, Message::MoveSelected(_) | Message::Toggle(_));
                 self.apply(other);
                 if reveal {
                     self.reveal()
@@ -677,9 +686,17 @@ impl Gui {
                 let (instance, rest): (Vec<_>, Vec<_>) = edited
                     .into_iter()
                     .partition(|(f, _)| *f == SettingsField::Instance);
+                let before = s.settings.clone();
                 for (field, value) in instance.into_iter().chain(rest) {
                     s.settings.set_text_field(field, &value);
                 }
+                if s.dirty && s.settings_change_reloads() && !self.confirm_settings {
+                    s.settings = before;
+                    self.confirm_settings = true;
+                    s.status = "These settings reload the mod list and drop your unsaved load order. Press Save settings again to continue, or save the load order first.".into();
+                    return;
+                }
+                self.confirm_settings = false;
                 if s.save_settings() {
                     self.view = View::Mods;
                 }
@@ -1340,9 +1357,17 @@ impl Gui {
                 .align_y(Alignment::Center),
             );
         }
-        let mut actions = row![button("Save settings")
-            .on_press(Message::SaveSettings)
-            .style(theme::primary)]
+        let mut actions = row![button(if self.confirm_settings {
+            "Save and drop load order changes?"
+        } else {
+            "Save settings"
+        })
+        .on_press(Message::SaveSettings)
+        .style(if self.confirm_settings {
+            theme::danger
+        } else {
+            theme::primary
+        })]
         .spacing(8);
         if s.settings.game_install_ok() {
             actions = actions.push(

@@ -759,16 +759,20 @@ impl Session {
     }
 
     /// Save settings to disk and rescan. Returns true on success.
+    /// Saving the current settings would reload the mod list from ModsConfig.xml, dropping
+    /// unsaved load-order edits (a folder or instance change). Ask first when `dirty`.
+    pub fn settings_change_reloads(&self) -> bool {
+        self.loaded_paths != Some(scan_paths(&self.settings))
+            || self.loaded_instance != self.settings.instance_name()
+    }
+
     pub fn save_settings(&mut self) -> bool {
         match self.settings.save() {
             Ok(path) => {
-                // Same folders and instance: keep unsaved load-order edits. Otherwise start fresh.
-                if self.loaded_paths == Some(scan_paths(&self.settings))
-                    && self.loaded_instance == self.settings.instance_name()
-                {
-                    self.rescan();
-                } else {
+                if self.settings_change_reloads() {
                     self.reload();
+                } else {
+                    self.rescan();
                 }
                 self.maybe_auto_fetch();
                 self.maybe_auto_github();
@@ -1139,17 +1143,21 @@ impl Session {
     /// Update one mod from wherever it came from: GitHub release, git clone, or SteamCMD.
     /// Whether `update_mod` has a source to update from (GitHub, git clone or Workshop).
     pub fn can_update(&self, path: &Path) -> bool {
-        // git_pull refuses detached clones, so they have nothing to update from either.
-        let detached = self
-            .git_items
-            .iter()
-            .any(|i| i.path == path && i.is_detached());
-        self.github_mods.by_path(path).is_some()
-            || (!detached
-                && self.mod_ref(path).is_some_and(|m| {
-                    m.source == ModSource::Local && gitmod::is_git_repo(&m.path)
-                }))
-            || self.published_file_id(path).is_some()
+        // Same order as update_mod: a git clone is pulled, never Workshop-updated, and
+        // git_pull refuses detached clones.
+        if self.github_mods.by_path(path).is_some() {
+            return true;
+        }
+        if self
+            .mod_ref(path)
+            .is_some_and(|m| m.source == ModSource::Local && gitmod::is_git_repo(&m.path))
+        {
+            return !self
+                .git_items
+                .iter()
+                .any(|i| i.path == path && i.is_detached());
+        }
+        self.published_file_id(path).is_some()
     }
 
     pub fn update_mod(&mut self, path: &Path) {

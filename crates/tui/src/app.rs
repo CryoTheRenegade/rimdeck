@@ -101,6 +101,10 @@ pub struct App {
     confirm_launch: bool,
     /// GitHub/Git mod folder armed by `X`; `y` deletes it.
     confirm_delete: Option<PathBuf>,
+    /// `s` in Settings would drop unsaved load-order edits; `y` saves anyway.
+    confirm_settings_save: bool,
+    /// First line shown in the help overlay.
+    pub help_scroll: u16,
     /// Settings as they were when the settings screen opened; Esc restores them.
     settings_backup: Option<rimdeck_core::settings::Settings>,
     /// The mod the info pane was last scrolled for; a new selection starts at the top.
@@ -200,6 +204,8 @@ impl App {
             confirm_launch: false,
             confirm_delete: None,
             settings_backup: None,
+            confirm_settings_save: false,
+            help_scroll: 0,
             info_path: None,
             warning_scroll: 0,
             info_scroll: 0,
@@ -759,6 +765,15 @@ impl App {
                     }
                 }
                 Screen::Help => {
+                    // shortcut: 60 is above the help text's line count; draw_help clamps to the end.
+                    let step: i32 = match key.code {
+                        KeyCode::Down | KeyCode::Char('j') => 1,
+                        KeyCode::Up | KeyCode::Char('k') => -1,
+                        KeyCode::PageDown => 10,
+                        KeyCode::PageUp => -10,
+                        _ => 0,
+                    };
+                    self.help_scroll = (i32::from(self.help_scroll) + step).clamp(0, 60) as u16;
                     if matches!(
                         key.code,
                         KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
@@ -980,6 +995,10 @@ impl App {
     }
 
     fn handle_settings_key(&mut self, key: KeyEvent) {
+        let settings_save_armed = std::mem::take(&mut self.confirm_settings_save);
+        if settings_save_armed && key.code != KeyCode::Char('y') {
+            self.session.status.clear();
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 // Leaving without saving drops the edits, as the GUI's Cancel does.
@@ -988,7 +1007,12 @@ impl App {
                 }
                 self.screen = Screen::Main;
             }
+            KeyCode::Char('s') if self.session.dirty && self.session.settings_change_reloads() => {
+                self.confirm_settings_save = true;
+                self.session.status = "These settings reload the mod list and drop your unsaved load order: press y to save anyway".into();
+            }
             KeyCode::Char('s') => self.save_settings(),
+            KeyCode::Char('y') if settings_save_armed => self.save_settings(),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.settings_field = self.settings_field.prev();
             }
@@ -1012,6 +1036,12 @@ impl App {
         let unsubscribe_armed = std::mem::take(&mut self.confirm_unsubscribe);
         let quit_armed = std::mem::take(&mut self.confirm_quit);
         let launch_armed = std::mem::take(&mut self.confirm_launch);
+        // A disarmed "press y" prompt would make y look broken.
+        if (refresh_armed || quit_armed || launch_armed || unsubscribe_armed.is_some())
+            && key.code != KeyCode::Char('y')
+        {
+            self.session.status.clear();
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('j') => self.reorder_active(1),
@@ -1027,7 +1057,9 @@ impl App {
             KeyCode::Char('y') if launch_armed => self.launch_rimworld(),
             KeyCode::Char('y') if refresh_armed => self.reload(),
             KeyCode::Char('y') => {
-                if let Some(id) = unsubscribe_armed {
+                // Only the mod still selected: a mouse click may have moved the selection.
+                let selected = self.selected_mod().and_then(|m| m.published_file_id.clone());
+                if let Some(id) = unsubscribe_armed.filter(|id| Some(id) == selected.as_ref()) {
                     self.session.unsubscribe_workshop(vec![id]);
                 }
             }
@@ -1099,6 +1131,7 @@ impl App {
                 self.screen = Screen::Settings;
             }
             KeyCode::Char('?') => {
+                self.help_scroll = 0;
                 self.screen = Screen::Help;
             }
             KeyCode::Char('[') => {
@@ -1300,6 +1333,9 @@ impl App {
 
     fn handle_updates_key(&mut self, key: KeyEvent) {
         let unsubscribe_armed = std::mem::take(&mut self.confirm_unsubscribe);
+        if unsubscribe_armed.is_some() && key.code != KeyCode::Char('y') {
+            self.session.status.clear();
+        }
         let len = self.session.workshop_updates.len();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.screen = Screen::Main,
@@ -1333,7 +1369,8 @@ impl App {
                 self.unsubscribe_key(target);
             }
             KeyCode::Char('y') => {
-                if let Some(id) = unsubscribe_armed {
+                let selected = self.selected_update().map(|(id, _)| id);
+                if let Some(id) = unsubscribe_armed.filter(|id| Some(id) == selected.as_ref()) {
                     self.session.unsubscribe_workshop(vec![id]);
                 }
             }
@@ -1344,6 +1381,9 @@ impl App {
 
     fn handle_github_list_key(&mut self, key: KeyEvent) {
         let delete_armed = self.confirm_delete.take();
+        if delete_armed.is_some() && key.code != KeyCode::Char('y') {
+            self.session.status.clear();
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.close_github(),
             KeyCode::Char('/') | KeyCode::Char('h') => {
@@ -1361,7 +1401,8 @@ impl App {
                 self.arm_delete(path, "tracked GitHub mod");
             }
             KeyCode::Char('y') => {
-                if let Some(p) = delete_armed {
+                let selected = self.selected_github_path();
+                if let Some(p) = delete_armed.filter(|p| Some(p) == selected.as_ref()) {
                     self.uninstall_github(&p);
                 }
             }
@@ -1444,6 +1485,9 @@ impl App {
 
     fn handle_git_list_key(&mut self, key: KeyEvent) {
         let delete_armed = self.confirm_delete.take();
+        if delete_armed.is_some() && key.code != KeyCode::Char('y') {
+            self.session.status.clear();
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.close_git(),
             KeyCode::Char('/') | KeyCode::Char('G') => {
@@ -1461,7 +1505,8 @@ impl App {
                 self.arm_delete(path, "cloned mod");
             }
             KeyCode::Char('y') => {
-                if let Some(p) = delete_armed {
+                let selected = self.selected_git_item().map(|i| i.path.clone());
+                if let Some(p) = delete_armed.filter(|p| Some(p) == selected.as_ref()) {
                     self.uninstall_git(&p);
                 }
             }
