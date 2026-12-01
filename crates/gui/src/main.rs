@@ -7,7 +7,7 @@ mod manage;
 mod theme;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use iced::keyboard::{self, key::Named, Key};
@@ -452,14 +452,7 @@ impl Gui {
                     return Task::none();
                 };
                 // A filter that hides the target would leave the details changed but the row unseen.
-                let active = self.session.is_active(&p);
-                if !self.visible(active).contains(&p) {
-                    if active {
-                        self.active_search.clear();
-                    } else {
-                        self.inactive_search.clear();
-                    }
-                }
+                self.unhide(&p);
                 self.select(p);
                 self.reveal()
             }
@@ -514,7 +507,23 @@ impl Gui {
         self.session.toggle(&p);
         match next {
             Some(n) => self.select(n),
-            None => self.selected = None,
+            // The list's last match: follow the mod so it stays selected and in view.
+            None => {
+                self.unhide(&p);
+                self.select(p);
+            }
+        }
+    }
+
+    /// Clear the filter on the list holding `p` when that filter hides it.
+    fn unhide(&mut self, p: &Path) {
+        let active = self.session.is_active(p);
+        if !self.visible(active).iter().any(|x| x == p) {
+            if active {
+                self.active_search.clear();
+            } else {
+                self.inactive_search.clear();
+            }
         }
     }
 
@@ -605,15 +614,7 @@ impl Gui {
             Message::Select(p) => self.select(p),
             Message::Toggle(p) => {
                 s.toggle(&p);
-                // As with an issue jump, a filter on the destination list must not hide the mod.
-                let active = self.session.is_active(&p);
-                if !self.visible(active).contains(&p) {
-                    if active {
-                        self.active_search.clear();
-                    } else {
-                        self.inactive_search.clear();
-                    }
-                }
+                self.unhide(&p);
                 self.select(p);
             }
             Message::InactiveSearch(q) => self.inactive_search = q,

@@ -578,6 +578,17 @@ impl Session {
 
     // ---- list edits -------------------------------------------------------
 
+    /// A reload that replaces the list (Reload, or a settings change) is running, so an edit
+    /// made now would be silently thrown away when it lands. Says so in the status.
+    fn edits_blocked(&mut self) -> bool {
+        let replacing = self.scan_rx.is_some()
+            && (!self.scan_keeps_edits || self.pending_reload == Some(false));
+        if replacing {
+            self.status = "Wait for the mod list to finish loading, then try again".into();
+        }
+        replacing
+    }
+
     fn mark_changed(&mut self, status: &str) {
         self.dirty = true;
         self.refresh_issues();
@@ -586,7 +597,7 @@ impl Session {
 
     /// Move a mod between inactive and active. Activation appends to the end.
     pub fn set_active(&mut self, path: &Path, active: bool) {
-        if self.is_active(path) == active || self.mod_ref(path).is_none() {
+        if self.is_active(path) == active || self.mod_ref(path).is_none() || self.edits_blocked() {
             return;
         }
         let path = path.to_path_buf();
@@ -608,6 +619,9 @@ impl Session {
 
     /// Deactivate everything except Core and DLC, like RimSort's "Clear".
     pub fn clear_active(&mut self) {
+        if self.edits_blocked() {
+            return;
+        }
         let keep: Vec<PathBuf> = self
             .active_paths
             .iter()
@@ -633,7 +647,7 @@ impl Session {
         };
         let last = self.active_paths.len() as isize - 1;
         let to = (idx as isize + delta).clamp(0, last) as usize;
-        if to == idx {
+        if to == idx || self.edits_blocked() {
             return;
         }
         let item = self.active_paths.remove(idx);
@@ -642,6 +656,9 @@ impl Session {
     }
 
     pub fn sort(&mut self) {
+        if self.edits_blocked() {
+            return;
+        }
         let result = match self.settings.sort_mode {
             SortMode::Topological => sort_active(&self.mods, &self.active_paths),
             SortMode::Alphabetical => Ok(sort_active_alphabetical(&self.mods, &self.active_paths)),
@@ -714,6 +731,9 @@ impl Session {
 
     /// Replace the active list from a ModsConfig-shaped XML file. Returns true on success.
     pub fn load_list(&mut self, path: &Path) -> bool {
+        if self.edits_blocked() {
+            return false;
+        }
         match lists::import_list(path) {
             Ok(cfg) => {
                 if let Some(version) = cfg.version {
@@ -2319,6 +2339,16 @@ mod tests {
         s.apply_reload(collect_reload(&s.settings).unwrap());
         assert_eq!(s.active_paths, from_disk);
         assert!(!s.dirty);
+
+        // While a list-replacing reload runs, an edit would be lost, so it is refused.
+        let (_tx, rx) = mpsc::channel();
+        s.scan_rx = Some(rx);
+        s.toggle(&p);
+        assert!(!s.is_active(&p));
+        assert!(!s.dirty);
+        s.scan_keeps_edits = true;
+        s.toggle(&p);
+        assert!(s.is_active(&p));
     }
 
     #[test]
