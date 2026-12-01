@@ -82,6 +82,11 @@ pub struct Session {
     pending_path_activate: HashSet<PathBuf>,
     github_rx: Option<Receiver<GithubMsg>>,
     pending_github: Vec<GithubJob>,
+    /// Bumped on every instance switch. A GitHub/git job records it when it starts and only
+    /// activates its mod if it still matches, so A's install never lands in B's list.
+    instance_gen: u64,
+    github_job_gen: u64,
+    git_job_gen: u64,
     github_auto_after_check: bool,
     git_rx: Option<Receiver<GitMsg>>,
     dbbuild_rx: Option<Receiver<std::result::Result<String, String>>>,
@@ -282,6 +287,9 @@ impl Session {
             pending_path_activate: HashSet::new(),
             github_rx: None,
             pending_github: Vec::new(),
+            instance_gen: 0,
+            github_job_gen: 0,
+            git_job_gen: 0,
             github_auto_after_check: false,
             git_rx: None,
             loaded_paths: None,
@@ -373,9 +381,10 @@ impl Session {
     /// would otherwise replace it within a second.
     fn note_until_loaded(&mut self, note: String) {
         self.status = note.clone();
+        // Newest first: a one-row status (TUI overlays) must still show it.
         self.scan_note = Some(match self.scan_note.take() {
             Some(prev) if prev.contains(&note) => prev,
-            Some(prev) => format!("{prev} · {note}"),
+            Some(prev) => format!("{note} · {prev}"),
             None => note,
         });
     }
@@ -412,9 +421,11 @@ impl Session {
             }
             Ok(Err(e)) => {
                 error!("scan failed: {e}");
+                self.scan_note = None;
                 self.status = format!("Scan failed: {e}");
             }
             Err(()) => {
+                self.scan_note = None;
                 self.status = "Scan ended unexpectedly".into();
                 return;
             }
@@ -599,7 +610,7 @@ impl Session {
         let replacing = self.replacing_list();
         if replacing {
             self.note_until_loaded(
-                "Not changed: the mod list was reloading. Try again now".into(),
+                "Not changed: the mod list is reloading. Try again once it has loaded".into(),
             );
         }
         replacing
@@ -806,14 +817,30 @@ impl Session {
             || self.loaded_instance != self.settings.instance_name()
     }
 
+    /// Installs and downloads still waiting to activate belong to the old instance's list:
+    /// drop the queued activations, disarm queued jobs, and outdate the running ones.
+    fn forget_old_instance_activations(&mut self) {
+        self.pending_activate.clear();
+        self.pending_path_activate.clear();
+        self.instance_gen += 1;
+        for job in &mut self.pending_github {
+            if let GithubJob::Install { activate, .. } = job {
+                *activate = false;
+            }
+        }
+        for job in &mut self.pending_git {
+            if let GitJob::Clone { activate, .. } = job {
+                *activate = false;
+            }
+        }
+    }
+
     pub fn save_settings(&mut self) -> bool {
         match self.settings.save() {
             Ok(path) => {
                 if self.settings_change_reloads() {
-                    // Downloads still waiting to activate belong to the old instance's list.
                     if self.loaded_instance != self.settings.instance_name() {
-                        self.pending_activate.clear();
-                        self.pending_path_activate.clear();
+                        self.forget_old_instance_activations();
                     }
                     self.reload();
                 } else {
@@ -1135,7 +1162,7 @@ impl Session {
         // silently undone, so leave everything untouched and say so.
         if self.replacing_list() {
             self.note_until_loaded(
-                "Collection not applied: the mod list was reloading. Import it again".into(),
+                "Collection not applied: the mod list was reloading. Import it again once it has loaded".into(),
             );
             return;
         }
@@ -1909,6 +1936,7 @@ impl Session {
         };
         let (tx, rx) = mpsc::channel();
         self.github_rx = Some(rx);
+        self.github_job_gen = self.instance_gen;
         self.status = match &job {
             GithubJob::Install { owner_repo, .. } => format!("GitHub: installing {owner_repo}..."),
             GithubJob::Update { items } => format!("GitHub: updating {} mod(s)...", items.len()),
@@ -1964,7 +1992,7 @@ impl Session {
                     auto_update: false,
                 });
                 let _ = self.persist_github_mods();
-                if activate {
+                if activate && self.github_job_gen == self.instance_gen {
                     self.pending_path_activate.insert(path);
                 }
                 let warn = warning.map(|w| format!(" ({w})")).unwrap_or_default();
@@ -2125,6 +2153,7 @@ impl Session {
     fn start_git(&mut self, job: GitJob) {
         let (tx, rx) = mpsc::channel();
         self.git_rx = Some(rx);
+        self.git_job_gen = self.instance_gen;
         self.status = match &job {
             GitJob::Clone { clone_url, .. } => format!("Git: cloning {clone_url}..."),
             GitJob::Check { paths } => format!("Git: checking {} repo(s)...", paths.len()),
@@ -2161,7 +2190,7 @@ impl Session {
                 activate,
                 warning,
             } => {
-                if activate {
+                if activate && self.git_job_gen == self.instance_gen {
                     self.pending_path_activate.insert(dest);
                 }
                 let warn = warning.map(|w| format!(" ({w})")).unwrap_or_default();
@@ -2385,6 +2414,24 @@ mod tests {
         s.scan_keeps_edits = true;
         s.toggle(&p);
         assert!(s.is_active(&p));
+    }
+
+    #[test]
+    fn instance_switch_disarms_pending_activations() {
+        let mut s = Session::new(Settings::default());
+        s.pending_activate.push("123".into());
+        s.pending_path_activate.insert(PathBuf::from("Mods/a"));
+        s.pending_git.push(GitJob::Clone {
+            clone_url: "https://example.invalid/a.git".into(),
+            branch: None,
+            dest: PathBuf::from("Mods/a"),
+            activate: true,
+        });
+        s.git_job_gen = s.instance_gen; // a clone already running in the old instance
+        s.forget_old_instance_activations();
+        assert!(s.pending_activate.is_empty() && s.pending_path_activate.is_empty());
+        assert!(matches!(s.pending_git[0], GitJob::Clone { activate: false, .. }));
+        assert_ne!(s.git_job_gen, s.instance_gen);
     }
 
     #[test]
