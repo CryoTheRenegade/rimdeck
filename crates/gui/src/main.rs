@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! rimdeck — RimWorld mod manager GUI (GPL-3.0-only), built on the shared rimdeck core.
 //!
 //! Inspired by RimSort (https://github.com/RimSort/RimSort).
@@ -170,6 +171,9 @@ enum Message {
     WorkshopSearch,
     WorkshopCollection,
     SteamBackend(SteamBackend),
+    /// A .NET SpecialFolder name: "Programs" (Start menu) or "Desktop".
+    #[cfg(windows)]
+    AddShortcut(&'static str),
     CheckUpdates,
     PackQuery(String),
     TrackPack,
@@ -1179,6 +1183,25 @@ impl Gui {
             .spacing(10)
             .align_y(Alignment::Center),
         );
+        #[cfg(windows)]
+        {
+            form = form.push(
+                row![
+                    text("Shortcuts").size(14).color(theme::DUST).width(150),
+                    button("Add to Start menu")
+                        .on_press(Message::AddShortcut("Programs"))
+                        .style(theme::quiet),
+                    button("Add desktop icon")
+                        .on_press(Message::AddShortcut("Desktop"))
+                        .style(theme::quiet),
+                    text("Start menu entries show up in Windows search")
+                        .size(12)
+                        .color(theme::DUST),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         let mut actions = row![button("Save settings")
             .on_press(Message::SaveSettings)
             .style(theme::primary)]

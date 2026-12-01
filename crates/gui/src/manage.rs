@@ -27,6 +27,16 @@ impl Gui {
                 activate,
             } => s.download_workshop(&id, &title, activate),
             Message::SteamBackend(backend) => s.set_steam_backend(backend),
+            #[cfg(windows)]
+            Message::AddShortcut(folder) => {
+                let made = std::env::current_exe()
+                    .map_err(Into::into)
+                    .and_then(|exe| rimdeck_core::launch::create_shortcut(folder, &exe));
+                s.status = match made {
+                    Ok(p) => format!("Added {}", p.display()),
+                    Err(e) => format!("Couldn't add the shortcut: {e}"),
+                };
+            }
             Message::CheckUpdates => s.check_workshop_updates(),
             Message::PackQuery(q) => self.pack_query = q,
             Message::TrackPack => {

@@ -48,6 +48,8 @@ cargo install rimdeck-steam    # optional: Steam app backend helper
 
 `cargo install rimdeck-steam` copies only the executable. The helper also needs Valve's Steamworks library next to it (`steam_api64.dll` on Windows, `libsteam_api.so` on Linux, `libsteam_api.dylib` on macOS) in the same folder as `rimdeck-steam` (normally `~/.cargo/bin`). The `steamworks-sys` crate ships it under `lib/steam/redistributable_bin/` (in your cargo registry source folder after the install). Building from a clone with `cargo build --release` puts it in place automatically. Without the helper, use the default SteamCMD backend.
 
+On Windows, **Settings → Shortcuts** adds rimdeck to the Start menu (so Windows search finds it) or puts an icon on the desktop. The shortcut points at whichever `rimdeck.exe` you clicked it from.
+
 ## Build
 
 ```bash

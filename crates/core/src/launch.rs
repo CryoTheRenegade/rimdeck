@@ -82,11 +82,15 @@ pub fn open_url(url: &str) -> Result<()> {
     debug_assert_eq!(STEAM_RUN_URL, format!("steam://run/{RIMWORLD_STEAM_APP_ID}"));
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         Command::new("cmd")
             .args(["/C", "start", "", url])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            // The release GUI has no console, so cmd would otherwise flash one.
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| Error::Launch(e.to_string()))?;
     }
@@ -114,6 +118,35 @@ pub fn open_url(url: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Put `rimdeck.lnk` pointing at `target` in a Windows shell folder: `"Programs"` (the Start
+/// menu, which Windows search indexes) or `"Desktop"`. Returns the shortcut's path.
+#[cfg(windows)]
+pub fn create_shortcut(folder: &str, target: &Path) -> Result<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // GetFolderPath follows OneDrive-redirected desktops.
+    const SCRIPT: &str = "$ErrorActionPreference = 'Stop'
+$p = Join-Path ([Environment]::GetFolderPath($env:RIMDECK_FOLDER)) 'rimdeck.lnk'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)
+$s.TargetPath = $env:RIMDECK_TARGET
+$s.WorkingDirectory = Split-Path $env:RIMDECK_TARGET
+$s.Save()
+$p";
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        // Paths go in through the environment so no quoting can break the script.
+        .env("RIMDECK_FOLDER", folder)
+        .env("RIMDECK_TARGET", target)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(std::io::Error::other(err.trim().to_string()).into());
+    }
+    Ok(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
 #[cfg(test)]
