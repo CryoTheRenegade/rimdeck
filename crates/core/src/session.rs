@@ -85,6 +85,9 @@ pub struct Session {
     /// Bumped on every instance switch. A GitHub/git job records it when it starts and only
     /// activates its mod if it still matches, so A's install never lands in B's list.
     instance_gen: u64,
+    /// Instance as of the last successful settings save; a switch is judged against this, not
+    /// the loaded list, so A -> B -> A before B's list loads still counts as two switches.
+    saved_instance: String,
     github_job_gen: u64,
     git_job_gen: u64,
     github_auto_after_check: bool,
@@ -245,6 +248,7 @@ fn try_take<T>(rx: &Option<Receiver<T>>) -> Option<Result<T, ()>> {
 impl Session {
     /// Loads nothing yet; call `start` once the frontend is ready.
     pub fn new(settings: Settings) -> Self {
+        let saved_instance = settings.instance_name().to_string();
         Self {
             settings,
             mods: Vec::new(),
@@ -288,6 +292,7 @@ impl Session {
             github_rx: None,
             pending_github: Vec::new(),
             instance_gen: 0,
+            saved_instance,
             github_job_gen: 0,
             git_job_gen: 0,
             github_auto_after_check: false,
@@ -382,9 +387,12 @@ impl Session {
     fn note_until_loaded(&mut self, note: String) {
         self.status = note.clone();
         // Newest first: a one-row status (TUI overlays) must still show it.
+        // A repeated note moves to the front too.
         self.scan_note = Some(match self.scan_note.take() {
-            Some(prev) if prev.contains(&note) => prev,
-            Some(prev) => format!("{note} · {prev}"),
+            Some(prev) => std::iter::once(note.as_str())
+                .chain(prev.split(" · ").filter(|n| *n != note))
+                .collect::<Vec<_>>()
+                .join(" · "),
             None => note,
         });
     }
@@ -838,10 +846,11 @@ impl Session {
     pub fn save_settings(&mut self) -> bool {
         match self.settings.save() {
             Ok(path) => {
+                if self.saved_instance != self.settings.instance_name() {
+                    self.forget_old_instance_activations();
+                    self.saved_instance = self.settings.instance_name().to_string();
+                }
                 if self.settings_change_reloads() {
-                    if self.loaded_instance != self.settings.instance_name() {
-                        self.forget_old_instance_activations();
-                    }
                     self.reload();
                 } else {
                     self.rescan();
@@ -1162,7 +1171,7 @@ impl Session {
         // silently undone, so leave everything untouched and say so.
         if self.replacing_list() {
             self.note_until_loaded(
-                "Collection not applied: the mod list was reloading. Import it again once it has loaded".into(),
+                "Collection not applied: the mod list is reloading. Import it again once it has loaded".into(),
             );
             return;
         }
@@ -2432,6 +2441,15 @@ mod tests {
         assert!(s.pending_activate.is_empty() && s.pending_path_activate.is_empty());
         assert!(matches!(s.pending_git[0], GitJob::Clone { activate: false, .. }));
         assert_ne!(s.git_job_gen, s.instance_gen);
+    }
+
+    #[test]
+    fn repeated_note_moves_to_front() {
+        let mut s = Session::new(Settings::default());
+        s.note_until_loaded("collection".into());
+        s.note_until_loaded("edit".into());
+        s.note_until_loaded("collection".into());
+        assert_eq!(s.scan_note.as_deref(), Some("collection · edit"));
     }
 
     #[test]
