@@ -566,9 +566,6 @@ mod tests {
         ];
         let active = vec![PathBuf::from("/c"), PathBuf::from("/a")];
         let sorted = sort_active_alphabetical(&mods, &active);
-        assert_eq!(
-            sorted,
-            vec![PathBuf::from("/a"), PathBuf::from("/c")]
-        );
+        assert_eq!(sorted, vec![PathBuf::from("/a"), PathBuf::from("/c")]);
     }
 }

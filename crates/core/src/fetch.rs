@@ -148,7 +148,10 @@ fn fetch_one(
     if only_missing && dest.is_file() {
         return FetchOutcome::Skipped;
     }
-    let _ = tx.send(FetchMsg::Progress(format!("Downloading {}...", kind.label())));
+    let _ = tx.send(FetchMsg::Progress(format!(
+        "Downloading {}...",
+        kind.label()
+    )));
     match download_named_json(client, url, kind.filename(), cache) {
         Ok(DownloadResult::NotModified) => FetchOutcome::UpToDate,
         Ok(DownloadResult::Bytes(bytes)) => match write_atomic(dest, &bytes) {
@@ -215,7 +218,10 @@ fn download_named_json(
     Ok(DownloadResult::Bytes(json))
 }
 
-fn header_string(headers: &reqwest::header::HeaderMap, name: reqwest::header::HeaderName) -> String {
+fn header_string(
+    headers: &reqwest::header::HeaderMap,
+    name: reqwest::header::HeaderName,
+) -> String {
     headers
         .get(name)
         .and_then(|v| v.to_str().ok())

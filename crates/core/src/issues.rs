@@ -22,8 +22,12 @@ pub struct Issue {
 /// `"1.7.5014 rev1195"` -> `"1.7"`, the form About.xml `supportedVersions` use.
 pub fn major_minor(version: &str) -> Option<String> {
     let mut parts = version.trim().split(['.', ' ']);
-    let major = parts.next().filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())?;
-    let minor = parts.next().filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())?;
+    let major = parts
+        .next()
+        .filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())?;
+    let minor = parts
+        .next()
+        .filter(|p| p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty())?;
     Some(format!("{major}.{minor}"))
 }
 
@@ -33,7 +37,11 @@ pub fn summary(issues: &[Issue]) -> String {
     let parts: Vec<String> = [
         (count(Severity::Error), "error", "errors"),
         (count(Severity::Warning), "warning", "warnings"),
-        (count(Severity::Version), "version mismatch", "version mismatches"),
+        (
+            count(Severity::Version),
+            "version mismatch",
+            "version mismatches",
+        ),
     ]
     .into_iter()
     .filter(|(n, ..)| *n > 0)
@@ -216,7 +224,12 @@ mod tests {
         let mut a = mod_at("/a", "a.mod", "A");
         a.incompatible_with.push("b.mod".into());
         let b = mod_at("/b", "b.mod", "B");
-        let issues = check_issues(&[a, b], &[PathBuf::from("/a"), PathBuf::from("/b")], &[], None);
+        let issues = check_issues(
+            &[a, b],
+            &[PathBuf::from("/a"), PathBuf::from("/b")],
+            &[],
+            None,
+        );
         assert!(issues.iter().any(|i| i.message.contains("incompatible")));
     }
 
@@ -236,7 +249,10 @@ mod tests {
             issue(Severity::Version),
             issue(Severity::Version),
         ];
-        assert_eq!(summary(&all), "1 error, 2 warnings and 2 version mismatches");
+        assert_eq!(
+            summary(&all),
+            "1 error, 2 warnings and 2 version mismatches"
+        );
     }
 
     #[test]
@@ -261,11 +277,15 @@ mod tests {
             Some("1.7.5014 rev1195"),
         );
         let msgs: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
-        assert!(msgs.iter().any(|m| m.contains("A does not list RimWorld 1.7")));
+        assert!(msgs
+            .iter()
+            .any(|m| m.contains("A does not list RimWorld 1.7")));
         assert!(issues
             .iter()
             .any(|i| i.severity == Severity::Version && i.message.contains("1.7")));
-        assert!(msgs.iter().any(|m| m.contains("installed 2 times (Local, Workshop)")));
+        assert!(msgs
+            .iter()
+            .any(|m| m.contains("installed 2 times (Local, Workshop)")));
         assert!(!msgs.iter().any(|m| m.starts_with("Ok ")));
     }
 
@@ -274,7 +294,12 @@ mod tests {
         let mut a = mod_at("/a", "a.mod", "A");
         a.load_after.push("b.mod".into());
         let b = mod_at("/b", "b.mod", "B");
-        let issues = check_issues(&[a, b], &[PathBuf::from("/a"), PathBuf::from("/b")], &[], None);
+        let issues = check_issues(
+            &[a, b],
+            &[PathBuf::from("/a"), PathBuf::from("/b")],
+            &[],
+            None,
+        );
         assert!(issues.iter().any(|i| i.message.contains("loadAfter")));
     }
 }

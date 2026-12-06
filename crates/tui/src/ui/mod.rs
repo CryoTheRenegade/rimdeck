@@ -52,7 +52,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     // Overlays cover the footer, so keep the status (and any "press y" prompt) on the last row.
     let status = app.status_line();
-    if app.screen != Screen::Main && !status.is_empty() {
+    if !matches!(app.screen, Screen::Main | Screen::Help) && !status.is_empty() {
         let area = frame.area();
         let row = Rect {
             y: area.bottom().saturating_sub(1),
@@ -122,7 +122,11 @@ fn plural(n: usize, word: &str) -> String {
 fn draw_main(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     let (status_rows, help_rows) = footer_rows(
-        &format!("  ⠋ /{}  Unsaved changes (w saves)  {}", app.search, app.status_line()),
+        &format!(
+            "  ⠋ /{}  Unsaved changes (w saves)  {}",
+            app.search,
+            app.status_line()
+        ),
         &help_plain(),
         area.width,
     );
@@ -194,11 +198,15 @@ fn draw_info(frame: &mut Frame, app: &mut App, area: Rect) {
         }
         if let Some(info) = app.git_items.iter().find(|i| &i.path == path) {
             let mut line = info.origin.clone();
-            if !info.branch.is_empty() {
-                line.push_str(&format!(" on {}", info.branch));
-            }
-            if !info.short_sha.is_empty() {
-                line.push_str(&format!(" at {}", info.short_sha));
+            if info.branch == "HEAD" {
+                line.push_str(&format!(", detached at {}", info.short_sha));
+            } else {
+                if !info.branch.is_empty() {
+                    line.push_str(&format!(" on {}", info.branch));
+                }
+                if !info.short_sha.is_empty() {
+                    line.push_str(&format!(" at {}", info.short_sha));
+                }
             }
             if let Some(n) = info.behind {
                 if n > 0 {
@@ -953,7 +961,10 @@ fn draw_packs(frame: &mut Frame, app: &mut App) {
             let (line, warn) = match status {
                 None => (format!("{} mods at the last sync", pack.items.len()), false),
                 Some(st) if st.error.is_some() => (
-                    format!("couldn't check: {}", st.error.as_deref().unwrap_or_default()),
+                    format!(
+                        "couldn't check: {}",
+                        st.error.as_deref().unwrap_or_default()
+                    ),
                     true,
                 ),
                 Some(st) if st.added.is_empty() && st.removed.is_empty() => {
@@ -988,11 +999,12 @@ fn draw_packs(frame: &mut Frame, app: &mut App) {
         })
         .collect();
     let list = List::new(items)
-        .highlight_style(Style::new().bg(SELECTED))
+        .highlight_style(Style::new().fg(PARCHMENT).bg(SELECTED))
         .highlight_symbol("▌");
     let len = app.settings.packs.len();
     app.packs_selected = app.packs_selected.min(len.saturating_sub(1));
-    app.packs_state.select((len > 0).then_some(app.packs_selected));
+    app.packs_state
+        .select((len > 0).then_some(app.packs_selected));
     frame.render_stateful_widget(list, chunks[1], &mut app.packs_state);
 }
 
@@ -1165,10 +1177,12 @@ fn draw_git(frame: &mut Frame, app: &mut App) {
                 .as_deref()
                 .map(|e| format!("  ({e})"))
                 .unwrap_or_default();
-            let label = format!(
-                "{}  {}  {} {}  {behind}{err}",
-                item.name, item.origin, item.branch, item.short_sha
-            );
+            let at = if item.branch == "HEAD" {
+                format!("detached at {}", item.short_sha)
+            } else {
+                format!("{} {}", item.branch, item.short_sha)
+            };
+            let label = format!("{}  {}  {at}  {behind}{err}", item.name, item.origin);
             let style = if item.has_update() {
                 Style::default().fg(OCHRE)
             } else if item.error.is_some() {
@@ -1302,7 +1316,11 @@ Esc to close.
             Some(row) => {
                 let key: String = row.chars().take(16).collect();
                 let desc: String = row.chars().skip(16).collect();
-                Line::from(vec![Span::raw("  "), Span::styled(key, KEY_STYLE), Span::raw(desc)])
+                Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(key, KEY_STYLE),
+                    Span::raw(desc),
+                ])
             }
             None if l.starts_with("rimdeck") => Line::from(Span::styled(
                 format!("  {l}"),
@@ -1314,7 +1332,7 @@ Esc to close.
     frame.render_widget(
         Paragraph::new(lines)
             .alignment(Alignment::Left)
-            .style(Style::new().bg(PLATE))
+            .style(Style::new().fg(PARCHMENT).bg(PLATE))
             .scroll((app.help_scroll, 0))
             .block(
                 Block::default()

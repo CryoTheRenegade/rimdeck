@@ -104,8 +104,7 @@ impl GithubModsDb {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text =
-            serde_json::to_string_pretty(self).map_err(|e| Error::Github(e.to_string()))?;
+        let text = serde_json::to_string_pretty(self).map_err(|e| Error::Github(e.to_string()))?;
         atomic_write(path, text.as_bytes())?;
         Ok(())
     }
@@ -119,11 +118,7 @@ impl GithubModsDb {
     }
 
     pub fn upsert(&mut self, entry: GithubModEntry) {
-        if let Some(existing) = self
-            .mods
-            .iter_mut()
-            .find(|m| m.mod_path == entry.mod_path)
-        {
+        if let Some(existing) = self.mods.iter_mut().find(|m| m.mod_path == entry.mod_path) {
             let auto_update = existing.auto_update;
             *existing = entry;
             existing.auto_update = auto_update;
@@ -201,8 +196,7 @@ impl ReleaseCache {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text =
-            serde_json::to_string_pretty(self).map_err(|e| Error::Github(e.to_string()))?;
+        let text = serde_json::to_string_pretty(self).map_err(|e| Error::Github(e.to_string()))?;
         atomic_write(path, text.as_bytes())?;
         Ok(())
     }
@@ -360,10 +354,7 @@ impl GithubReport {
                 if bad == 0 {
                     format!("GitHub: updated {ok} mod(s)")
                 } else if ok == 0 {
-                    let detail = failed
-                        .first()
-                        .map(|(_, m)| m.as_str())
-                        .unwrap_or("failed");
+                    let detail = failed.first().map(|(_, m)| m.as_str()).unwrap_or("failed");
                     format!("GitHub: 0 ok, {bad} failed ({detail})")
                 } else {
                     format!("GitHub: {ok} ok, {bad} failed")
@@ -497,10 +488,7 @@ fn update_many(
         )));
         match update_one(client, req, cache, item) {
             Ok(updated) => succeeded.push(updated),
-            Err(e) => failed.push((
-                item.mod_path.clone(),
-                redact(&e.to_string(), &req.token),
-            )),
+            Err(e) => failed.push((item.mod_path.clone(), redact(&e.to_string(), &req.token))),
         }
     }
     GithubReport::Updated { succeeded, failed }
@@ -563,7 +551,10 @@ fn check_updates(
 }
 
 /// Compare an installed tag against cached releases (RimSort publish-date check).
-pub fn update_for_entry(entry: &GithubModEntry, releases: &[ReleaseInfo]) -> Option<UpdateAvailable> {
+pub fn update_for_entry(
+    entry: &GithubModEntry,
+    releases: &[ReleaseInfo],
+) -> Option<UpdateAvailable> {
     let latest = latest_stable_release(releases)?;
     if entry.installed_version == "HEAD" {
         return Some(make_update(entry, latest));
@@ -596,7 +587,9 @@ pub fn latest_stable_release(releases: &[ReleaseInfo]) -> Option<&ReleaseInfo> {
     if stable.is_empty() {
         return releases.first();
     }
-    stable.into_iter().max_by_key(|r| published_key(&r.published_at))
+    stable
+        .into_iter()
+        .max_by_key(|r| published_key(&r.published_at))
 }
 
 fn find_release_by_tag<'a>(releases: &'a [ReleaseInfo], tag: &str) -> Option<&'a ReleaseInfo> {
@@ -611,8 +604,7 @@ fn pick_release<'a>(releases: &'a [ReleaseInfo], tag: Option<&str>) -> Result<&'
         return find_release_by_tag(releases, tag)
             .ok_or_else(|| Error::Github(format!("release tag {tag} not found")));
     }
-    latest_stable_release(releases)
-        .ok_or_else(|| Error::Github("no releases found".into()))
+    latest_stable_release(releases).ok_or_else(|| Error::Github("no releases found".into()))
 }
 
 fn pick_download(release: &ReleaseInfo, owner_repo: &str) -> Result<(String, String)> {
@@ -627,7 +619,10 @@ fn pick_download(release: &ReleaseInfo, owner_repo: &str) -> Result<(String, Str
         return Ok((asset.name.clone(), asset.download_url.clone()));
     }
     if !release.zipball_url.trim().is_empty() {
-        return Ok((format!("{}-source.zip", release.tag), release.zipball_url.clone()));
+        return Ok((
+            format!("{}-source.zip", release.tag),
+            release.zipball_url.clone(),
+        ));
     }
     Err(Error::Github(format!(
         "release {} has no zip asset or source archive",
@@ -635,7 +630,10 @@ fn pick_download(release: &ReleaseInfo, owner_repo: &str) -> Result<(String, Str
     )))
 }
 
-fn pick_custom_asset<'a>(assets: &[&'a ReleaseAsset], owner_repo: &str) -> Option<&'a ReleaseAsset> {
+fn pick_custom_asset<'a>(
+    assets: &[&'a ReleaseAsset],
+    owner_repo: &str,
+) -> Option<&'a ReleaseAsset> {
     if assets.is_empty() {
         return None;
     }
@@ -653,14 +651,9 @@ fn pick_custom_asset<'a>(assets: &[&'a ReleaseAsset], owner_repo: &str) -> Optio
 
 pub fn install_dest(local_mods: &Path, owner_repo: &str) -> Result<PathBuf> {
     if local_mods.as_os_str().is_empty() {
-        return Err(Error::Github(
-            "local mods path is not set (press p)".into(),
-        ));
+        return Err(Error::Github("local mods path is not set (press p)".into()));
     }
-    let repo = owner_repo
-        .split('/')
-        .next_back()
-        .unwrap_or(owner_repo);
+    let repo = owner_repo.split('/').next_back().unwrap_or(owner_repo);
     let name = sanitize_folder_name(repo);
     if name.is_empty() {
         return Err(Error::Github("could not derive a folder name".into()));
@@ -739,7 +732,8 @@ fn tag_from_extra_path(parts: &[&str]) -> Option<String> {
     if parts.len() >= 3 && parts[0] == "releases" && parts[1] == "tag" && !parts[2].is_empty() {
         return Some(parts[2].to_string());
     }
-    if parts.len() >= 3 && parts[0] == "releases" && parts[1] == "download" && !parts[2].is_empty() {
+    if parts.len() >= 3 && parts[0] == "releases" && parts[1] == "download" && !parts[2].is_empty()
+    {
         return Some(parts[2].to_string());
     }
     if parts.len() == 1 && parts[0].starts_with('@') {
@@ -786,7 +780,9 @@ fn parse_release(value: &serde_json::Value) -> Option<ReleaseInfo> {
     let tag = json_string(value.get("tag_name"))
         .or_else(|| json_string(value.get("tag")))
         .filter(|s| !s.is_empty())?;
-    let name = json_string(value.get("name")).filter(|s| !s.is_empty()).unwrap_or_else(|| tag.clone());
+    let name = json_string(value.get("name"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| tag.clone());
     let published_at = json_string(value.get("published_at")).unwrap_or_default();
     let prerelease = value
         .get("prerelease")
@@ -817,7 +813,10 @@ fn parse_asset(value: &serde_json::Value) -> Option<ReleaseAsset> {
         .unwrap_or_default();
     let size = value
         .get("size")
-        .and_then(|v| v.as_u64().or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok())))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
+        })
         .or_else(|| json_string(value.get("size")).and_then(|s| s.parse().ok()))
         .unwrap_or(0);
     Some(ReleaseAsset {
@@ -936,9 +935,7 @@ fn download_extract_replace(
 ) -> Result<Option<String>> {
     let bytes = download_bytes(client, req, url)?;
     if !looks_like_zip(&bytes) {
-        return Err(Error::Github(
-            "download is not a zip archive".into(),
-        ));
+        return Err(Error::Github("download is not a zip archive".into()));
     }
     let backup_path = if backup && dest.exists() {
         Some(backup_mod(dest)?)
@@ -1281,10 +1278,8 @@ mod tests {
         let d = parse_github_ref("owner/repo").unwrap();
         assert_eq!(d.owner_repo(), "owner/repo");
 
-        let e = parse_github_ref(
-            "https://github.com/UnlimitedHugs/HugsLib/releases/tag/v10.0.1",
-        )
-        .unwrap();
+        let e = parse_github_ref("https://github.com/UnlimitedHugs/HugsLib/releases/tag/v10.0.1")
+            .unwrap();
         assert_eq!(e.tag.as_deref(), Some("v10.0.1"));
 
         let f = parse_github_ref("git@github.com:o/r.git").unwrap();
@@ -1304,7 +1299,10 @@ mod tests {
         assert_eq!(releases.len(), 3);
         assert_eq!(releases[1].tag, "v1.2.0");
         assert_eq!(releases[1].assets.len(), 2);
-        assert_eq!(releases[2].assets[0].download_url, "https://example.invalid/other.zip");
+        assert_eq!(
+            releases[2].assets[0].download_url,
+            "https://example.invalid/other.zip"
+        );
         assert_eq!(releases[2].assets[0].size, 12);
     }
 
@@ -1410,11 +1408,7 @@ mod tests {
         assert_eq!(result, UnwrapResult::Unwrapped);
         assert!(dir.join("About").join("About.xml").is_file());
         assert!(!dir.join("evil.txt").exists());
-        assert!(!dir
-            .parent()
-            .unwrap()
-            .join("evil.txt")
-            .is_file());
+        assert!(!dir.parent().unwrap().join("evil.txt").is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 

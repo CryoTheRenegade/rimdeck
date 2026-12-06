@@ -75,7 +75,10 @@ pub fn detect() -> Option<PathBuf> {
     detect_from(Settings::steamcmd_dir(), std::env::var_os("PATH"))
 }
 
-fn detect_from(managed_dir: Option<PathBuf>, path_var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+fn detect_from(
+    managed_dir: Option<PathBuf>,
+    path_var: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
     steamcmd_candidates(managed_dir, path_var)
         .into_iter()
         .find(|candidate| candidate.is_file())
@@ -215,9 +218,8 @@ fn run_jobs(req: &SteamcmdRequest, tx: &Sender<SteamcmdMsg>) -> SteamcmdReport {
                 .collect(),
         };
     }
-    let install_dir = force_install_dir(&req.workshop).unwrap_or_else(|| {
-        req.install_dir.join("steam")
-    });
+    let install_dir =
+        force_install_dir(&req.workshop).unwrap_or_else(|| req.install_dir.join("steam"));
     if let Err(e) = fs::create_dir_all(&install_dir) {
         return SteamcmdReport {
             succeeded: Vec::new(),
@@ -254,11 +256,7 @@ fn run_jobs(req: &SteamcmdRequest, tx: &Sender<SteamcmdMsg>) -> SteamcmdReport {
     report
 }
 
-fn resolve_exe(
-    configured: &Path,
-    managed_dir: &Path,
-    tx: &Sender<SteamcmdMsg>,
-) -> Result<PathBuf> {
+fn resolve_exe(configured: &Path, managed_dir: &Path, tx: &Sender<SteamcmdMsg>) -> Result<PathBuf> {
     if configured.is_file() {
         return Ok(configured.to_path_buf());
     }
@@ -311,9 +309,7 @@ fn download_bytes(url: &str) -> Result<Vec<u8>> {
             resp.status()
         )));
     }
-    let bytes = resp
-        .bytes()
-        .map_err(|e| Error::Steamcmd(e.to_string()))?;
+    let bytes = resp.bytes().map_err(|e| Error::Steamcmd(e.to_string()))?;
     Ok(bytes.to_vec())
 }
 
@@ -500,9 +496,7 @@ fn merge_batch(
                 } else {
                     "no Success/ERROR line in SteamCMD output".to_string()
                 };
-                report
-                    .failed
-                    .push((item.published_file_id.clone(), hint));
+                report.failed.push((item.published_file_id.clone(), hint));
             }
         }
     }
@@ -615,10 +609,7 @@ fn after_token<'a>(line: &'a str, token: &str) -> Option<&'a str> {
 
 pub fn is_pfid(s: &str) -> bool {
     let t = s.trim();
-    !t.is_empty()
-        && t != "0"
-        && t.len() <= 20
-        && t.chars().all(|c| c.is_ascii_digit())
+    !t.is_empty() && t != "0" && t.len() <= 20 && t.chars().all(|c| c.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -639,7 +630,10 @@ Success. Downloaded item 3396308787 to "c:\users\me\steamapps\workshop\content\2
         assert_eq!(parsed.len(), 2);
         assert!(!parsed[0].ok);
         assert_eq!(parsed[0].published_file_id, "3250762483");
-        assert!(parsed[0].message.to_ascii_lowercase().contains("connection"));
+        assert!(parsed[0]
+            .message
+            .to_ascii_lowercase()
+            .contains("connection"));
         assert!(parsed[1].ok);
         assert_eq!(parsed[1].published_file_id, "3396308787");
     }
@@ -661,8 +655,10 @@ Success. Downloaded item 3396308787 to "c:\users\me\steamapps\workshop\content\2
     #[test]
     fn downloaded_item_dir_matches_steamcmd_layout() {
         let dir = downloaded_item_dir(Path::new(r"D:\SteamLibrary"), "12345");
-        assert!(dir.ends_with(Path::new(r"steamapps\workshop\content\294100\12345"))
-            || dir.ends_with("steamapps/workshop/content/294100/12345"));
+        assert!(
+            dir.ends_with(Path::new(r"steamapps\workshop\content\294100\12345"))
+                || dir.ends_with("steamapps/workshop/content/294100/12345")
+        );
     }
 
     #[test]

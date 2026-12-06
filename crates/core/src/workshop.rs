@@ -69,7 +69,12 @@ fn ids_in(part: &str) -> Vec<String> {
     let ids: Vec<String> = part
         .match_indices("id=")
         .filter(|(i, _)| *i == 0 || matches!(part.as_bytes()[i - 1], b'?' | b'&'))
-        .map(|(i, _)| part[i + 3..].chars().take_while(char::is_ascii_digit).collect())
+        .map(|(i, _)| {
+            part[i + 3..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect()
+        })
         .filter(|id: &String| is_pfid(id))
         .collect();
     if ids.is_empty() && is_pfid(part) {
@@ -154,7 +159,10 @@ fn collection_children(
 ) -> Result<Vec<(bool, String)>> {
     let resp = client
         .post(GET_COLLECTION_URL)
-        .form(&[("collectioncount", "1"), ("publishedfileids[0]", collection_id)])
+        .form(&[
+            ("collectioncount", "1"),
+            ("publishedfileids[0]", collection_id),
+        ])
         .send()
         .map_err(|e| Error::Workshop(e.to_string()))?;
     let status = resp.status();
@@ -236,7 +244,9 @@ pub fn required_items(
             .text()
             .map_err(|e| Error::Workshop(redact(&e.to_string(), api_key)))?;
         if !status.is_success() {
-            return Err(Error::Workshop(format!("GetDetails returned HTTP {status}")));
+            return Err(Error::Workshop(format!(
+                "GetDetails returned HTTP {status}"
+            )));
         }
         out.extend(parse_children_json(&body)?);
     }
@@ -244,9 +254,7 @@ pub fn required_items(
 }
 
 /// `IPublishedFileService/GetDetails` with `includechildren` -> pfid -> child pfids.
-pub fn parse_children_json(
-    text: &str,
-) -> Result<std::collections::HashMap<String, Vec<String>>> {
+pub fn parse_children_json(text: &str) -> Result<std::collections::HashMap<String, Vec<String>>> {
     let value: Value =
         serde_json::from_str(text).map_err(|e| Error::Workshop(format!("GetDetails JSON: {e}")))?;
     let mut out = std::collections::HashMap::new();
@@ -424,8 +432,8 @@ pub fn parse_published_file_details_json(text: &str) -> Result<Vec<WorkshopItem>
 }
 
 fn parse_details_array(text: &str) -> Result<Vec<WorkshopItem>> {
-    let value: Value = serde_json::from_str(text)
-        .map_err(|e| Error::Workshop(format!("invalid JSON: {e}")))?;
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| Error::Workshop(format!("invalid JSON: {e}")))?;
     let Some(details) = publishedfiledetails(&value) else {
         if let Some(msg) = value
             .get("response")
@@ -642,7 +650,10 @@ mod tests {
 
     #[test]
     fn collection_ids_and_parse() {
-        assert_eq!(parse_collection_id("2805123456").as_deref(), Some("2805123456"));
+        assert_eq!(
+            parse_collection_id("2805123456").as_deref(),
+            Some("2805123456")
+        );
         assert_eq!(
             parse_collection_id(
                 "https://steamcommunity.com/sharedfiles/filedetails/?id=2805123456&searchtext="
@@ -666,15 +677,20 @@ mod tests {
             ]
         );
         assert_eq!(
-            collection_ids("https://steamcommunity.com/sharedfiles/filedetails/?id=111, 222
-111"),
+            collection_ids(
+                "https://steamcommunity.com/sharedfiles/filedetails/?id=111, 222
+111"
+            ),
             vec!["111", "222"]
         );
         assert_eq!(
             collection_ids("https://x/?appid=294100&id=555 https://x/?id=666&appid=294100"),
             vec!["555", "666"]
         );
-        assert_eq!(parse_collection_id("https://x/?appid=294100&id=777").as_deref(), Some("777"));
+        assert_eq!(
+            parse_collection_id("https://x/?appid=294100&id=777").as_deref(),
+            Some("777")
+        );
         // Two URLs glued together by a single-line paste.
         assert_eq!(
             collection_ids("https://x/?id=333https://x/?id=444"),

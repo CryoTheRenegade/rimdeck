@@ -185,18 +185,28 @@ mod tests {
                 "999": {"packageId": "other.mod", "name": "Not installed"}
             }
         });
-        let mods = [installed("100", "a.mod", "A"), installed("200", "b.mod", "B")];
+        let mods = [
+            installed("100", "a.mod", "A"),
+            installed("200", "b.mod", "B"),
+        ];
         let required = HashMap::from([("200".to_string(), vec!["100".to_string()])]);
         let report = merge_installed(&mut db, &mods, &required, 42);
         assert_eq!(
             report,
-            BuildReport { added: 1, updated: 1, with_dependencies: 1 }
+            BuildReport {
+                added: 1,
+                updated: 1,
+                with_dependencies: 1
+            }
         );
         assert_eq!(db["version"], 42);
         let d = &db["database"];
         assert_eq!(d["100"]["packageId"], "a.mod");
         assert_eq!(d["100"]["blacklist"]["value"], true, "unknown fields kept");
-        assert_eq!(d["100"]["dependencies"]["7"][0], "Seven", "deps kept without new data");
+        assert_eq!(
+            d["100"]["dependencies"]["7"][0], "Seven",
+            "deps kept without new data"
+        );
         assert_eq!(d["200"]["dependencies"]["100"][0], "A");
         assert_eq!(d["200"]["gameVersions"][0], "1.6");
         assert_eq!(d["999"]["name"], "Not installed");

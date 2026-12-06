@@ -24,8 +24,8 @@ use crate::model::{resolve_mod, Mod, ModSource};
 use crate::rules::{self, RulesDb};
 use crate::scan::scan_mods;
 use crate::settings::{Settings, SortMode, SteamBackend};
-use crate::steam::{self, HelperAction, HelperMsg, WorkshopUpdate};
 use crate::sort::{sort_active, sort_active_alphabetical};
+use crate::steam::{self, HelperAction, HelperMsg, WorkshopUpdate};
 use crate::steamcmd::{self, SteamcmdItem, SteamcmdMsg, SteamcmdRequest};
 use crate::steamdb::{self, SteamDb};
 use crate::workshop::{self, WorkshopItem, WorkshopMsg};
@@ -90,6 +90,8 @@ pub struct Session {
     saved_instance: String,
     github_job_gen: u64,
     git_job_gen: u64,
+    /// Instance and folders a collection import started in; its result applies only there.
+    collection_from: Option<(u64, ScanPaths)>,
     github_auto_after_check: bool,
     git_rx: Option<Receiver<GitMsg>>,
     dbbuild_rx: Option<Receiver<std::result::Result<String, String>>>,
@@ -226,7 +228,11 @@ fn pack_status(
         .filter(|i| !installed.contains(i.as_str()))
         .cloned()
         .collect();
-    let removed = synced.iter().filter(|i| !items.contains(i)).cloned().collect();
+    let removed = synced
+        .iter()
+        .filter(|i| !items.contains(i))
+        .cloned()
+        .collect();
     PackStatus {
         id: id.to_string(),
         items,
@@ -295,6 +301,7 @@ impl Session {
             saved_instance,
             github_job_gen: 0,
             git_job_gen: 0,
+            collection_from: None,
             github_auto_after_check: false,
             git_rx: None,
             loaded_paths: None,
@@ -507,6 +514,12 @@ impl Session {
         } else {
             self.activate_pending()
         };
+        // A missing mod that a download or clone just installed and activated is found now.
+        let missing = std::mem::take(&mut self.missing_from_disk);
+        self.missing_from_disk = missing
+            .into_iter()
+            .filter(|id| !resolve_mod(&self.mods, id).is_some_and(|m| self.is_active(&m.path)))
+            .collect();
         self.refresh_issues();
         let extra = if activated > 0 {
             format!("; activated {activated} downloaded")
@@ -742,7 +755,11 @@ impl Session {
         // Until a scan of the current paths lands, the list is empty or from another install;
         // writing it would wipe that install's ModsConfig.xml.
         if self.mods.is_empty() || self.loaded_paths != Some(scan_paths(&self.settings)) {
-            self.status = "Not saved: mod list is not loaded for the current paths (rescan)".into();
+            self.status = if self.scan_rx.is_some() {
+                "Not saved: the mod list is still loading".into()
+            } else {
+                "Not saved: mod list is not loaded for the current paths (rescan)".into()
+            };
             return;
         }
         self.mods_config = self.current_list_config();
@@ -933,7 +950,8 @@ impl Session {
             self.status = "Rule: enter another mod's packageId".into();
             return;
         }
-        self.user_rules.set_order_rule(package_id, other, before, on);
+        self.user_rules
+            .set_order_rule(package_id, other, before, on);
         if !self.persist_user_rules() {
             return;
         }
@@ -1175,7 +1193,15 @@ impl Session {
                 events.push(Event::WorkshopResults);
             }
             Ok(WorkshopMsg::Done(Err(e))) => self.status = format!("Workshop search failed: {e}"),
-            Ok(WorkshopMsg::Collection(Ok(ids))) => self.apply_collection(&ids),
+            Ok(WorkshopMsg::Collection(Ok(ids))) => {
+                if self.collection_from.take()
+                    == Some((self.instance_gen, scan_paths(&self.settings)))
+                {
+                    self.apply_collection(&ids)
+                } else {
+                    self.status = "Collection not applied: the instance or folders changed while it was fetching. Import it again".into();
+                }
+            }
             Ok(WorkshopMsg::Collection(Err(e))) => {
                 self.status = format!("Collection import failed: {e}")
             }
@@ -1196,6 +1222,7 @@ impl Session {
         }
         let (tx, rx) = mpsc::channel();
         self.workshop_rx = Some(rx);
+        self.collection_from = Some((self.instance_gen, scan_paths(&self.settings)));
         self.status = format!("Collection {id}: fetching items...");
         workshop::spawn_collection(id, tx);
     }
@@ -1513,11 +1540,12 @@ impl Session {
     // ---- packs (tracked Workshop collections) ---------------------------------
 
     /// Track one or more collections (URLs or IDs separated by spaces, commas or lines).
-    pub fn track_pack(&mut self, input: &str) {
+    /// Returns true once the new packs are saved.
+    pub fn track_pack(&mut self, input: &str) -> bool {
         let ids = workshop::collection_ids(input);
         if ids.is_empty() {
             self.status = "Pack: paste one or more Workshop collection URLs or IDs".into();
-            return;
+            return false;
         }
         let new: Vec<String> = ids
             .into_iter()
@@ -1525,7 +1553,7 @@ impl Session {
             .collect();
         if new.is_empty() {
             self.status = "Already tracking that pack".into();
-            return;
+            return false;
         }
         for id in &new {
             self.settings.packs.push(crate::settings::Pack {
@@ -1536,12 +1564,13 @@ impl Session {
         }
         if let Err(e) = self.settings.save() {
             self.status = format!("Could not save settings: {e}");
-            return;
+            return false;
         }
         self.sync_after_check.extend(new);
         if self.packs_rx.is_none() {
             self.check_packs();
         } // else: poll_packs starts another check for them when the running one lands
+        true
     }
 
     pub fn untrack_pack(&mut self, id: &str) {
@@ -1625,7 +1654,11 @@ impl Session {
         self.pack_status = statuses;
         let added: usize = self.pack_status.iter().map(|p| p.added.len()).sum();
         let removed: usize = self.pack_status.iter().map(|p| p.removed.len()).sum();
-        let failed = self.pack_status.iter().filter(|p| p.error.is_some()).count();
+        let failed = self
+            .pack_status
+            .iter()
+            .filter(|p| p.error.is_some())
+            .count();
         self.status = match (failed, added, removed) {
             (0, 0, 0) => "Packs are in sync".into(),
             (0, ..) => format!("Packs: {added} mod(s) to add, {removed} removed by their authors"),
@@ -1711,7 +1744,10 @@ impl Session {
                         .unwrap_or_else(|| id.clone())
                 })
                 .collect();
-            let note = format!("Removed from the pack by its author (still installed): {}", names.join(", "));
+            let note = format!(
+                "Removed from the pack by its author (still installed): {}",
+                names.join(", ")
+            );
             self.status = if added.is_empty() {
                 note
             } else {
@@ -2224,7 +2260,8 @@ impl Session {
             }
             GitReport::Checked { items } => {
                 for result in &items {
-                    if let Some(existing) = self.git_items.iter_mut().find(|i| i.path == result.path)
+                    if let Some(existing) =
+                        self.git_items.iter_mut().find(|i| i.path == result.path)
                     {
                         existing.origin = result.origin.clone();
                         existing.branch = result.branch.clone();
@@ -2315,7 +2352,10 @@ fn run_textures(roots: &[PathBuf], clean: bool, tx: &mpsc::Sender<TextureMsg>) -
         String::new()
     };
     if clean {
-        format!("Textures: deleted {done} DDS file(s) in {} mods{failed} ({secs}s)", roots.len())
+        format!(
+            "Textures: deleted {done} DDS file(s) in {} mods{failed} ({secs}s)",
+            roots.len()
+        )
     } else {
         format!(
             "Textures: encoded {done}, {skipped} up to date, in {} mods{failed} ({secs}s)",
@@ -2465,8 +2505,32 @@ mod tests {
         s.git_job_gen = s.instance_gen; // a clone already running in the old instance
         s.forget_old_instance_activations();
         assert!(s.pending_activate.is_empty() && s.pending_path_activate.is_empty());
-        assert!(matches!(s.pending_git[0], GitJob::Clone { activate: false, .. }));
+        assert!(matches!(
+            s.pending_git[0],
+            GitJob::Clone {
+                activate: false,
+                ..
+            }
+        ));
         assert_ne!(s.git_job_gen, s.instance_gen);
+    }
+
+    #[test]
+    fn collection_from_another_instance_is_not_applied() {
+        let mut s = Session::new(Settings::default());
+        // As import_collection records it, without starting the network fetch.
+        s.collection_from = Some((s.instance_gen, scan_paths(&s.settings)));
+        s.forget_old_instance_activations(); // switched instance while it was fetching
+        let (tx, rx) = mpsc::channel();
+        tx.send(WorkshopMsg::Collection(Ok(vec!["1".into()])))
+            .unwrap();
+        s.workshop_rx = Some(rx);
+        s.poll_workshop(&mut Vec::new());
+        assert!(
+            s.status.starts_with("Collection not applied"),
+            "{}",
+            s.status
+        );
     }
 
     #[test]
@@ -2483,7 +2547,9 @@ mod tests {
         let mut s = fixture_session();
         s.scan_note = Some("DBs: community updated · steam failed (timeout)".into());
         s.apply_reload(collect_reload(&s.settings).unwrap());
-        assert!(s.status.starts_with("DBs: community updated · steam failed (timeout) · Loaded"));
+        assert!(s
+            .status
+            .starts_with("DBs: community updated · steam failed (timeout) · Loaded"));
         assert!(s.scan_note.is_none());
     }
 
@@ -2502,14 +2568,21 @@ mod tests {
         assert_eq!(s.missing_from_disk, vec!["ghost.notinstalled".to_string()]);
         s.save_mods_config();
         assert!(s.missing_from_disk.is_empty());
-        assert!(!s.issues.iter().any(|i| i.message.contains("ghost.notinstalled")));
+        assert!(!s
+            .issues
+            .iter()
+            .any(|i| i.message.contains("ghost.notinstalled")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn collection_activates_installed_items_in_order() {
         let mut s = fixture_session();
-        let ws = s.mods.iter().position(|m| m.source == ModSource::Workshop).unwrap();
+        let ws = s
+            .mods
+            .iter()
+            .position(|m| m.source == ModSource::Workshop)
+            .unwrap();
         s.mods[ws].published_file_id = Some("12345".into());
         let path = s.mods[ws].path.clone();
         s.set_active(&path, false);
@@ -2522,7 +2595,10 @@ mod tests {
         assert!(!s.dirty);
         assert!(s.status.contains("Import it again"));
         // ...and the note survives the reload's own "Loaded ..." line.
-        assert!(s.scan_note.as_deref().is_some_and(|n| n.contains("Import it again")));
+        assert!(s
+            .scan_note
+            .as_deref()
+            .is_some_and(|n| n.contains("Import it again")));
         s.scan_rx = None;
         s.scan_note = None;
 
@@ -2556,19 +2632,31 @@ mod tests {
         // "4" was synced before, but its download never landed: it is retried.
         let synced = vec!["1".to_string(), "2".to_string(), "4".to_string()];
         let installed = HashSet::from(["1", "3"]);
-        let st = pack_status("p", &synced, vec!["1".into(), "3".into(), "4".into()], &installed);
+        let st = pack_status(
+            "p",
+            &synced,
+            vec!["1".into(), "3".into(), "4".into()],
+            &installed,
+        );
         assert_eq!(st.added, vec!["3", "4"]);
         assert_eq!(st.missing, vec!["4"]);
         assert_eq!(st.removed, vec!["2"]);
         // Never synced: everything is new.
         let first = pack_status("p", &[], vec!["1".into(), "4".into()], &installed);
-        assert_eq!((first.added.len(), first.missing), (2, vec!["4".to_string()]));
+        assert_eq!(
+            (first.added.len(), first.missing),
+            (2, vec!["4".to_string()])
+        );
     }
 
     #[test]
     fn syncing_a_pack_activates_added_items_and_records_the_snapshot() {
         let mut s = fixture_session();
-        let ws = s.mods.iter().position(|m| m.source == ModSource::Workshop).unwrap();
+        let ws = s
+            .mods
+            .iter()
+            .position(|m| m.source == ModSource::Workshop)
+            .unwrap();
         s.mods[ws].published_file_id = Some("12345".into());
         let path = s.mods[ws].path.clone();
         s.set_active(&path, false);

@@ -40,8 +40,9 @@ impl Gui {
             Message::CheckUpdates => s.check_workshop_updates(),
             Message::PackQuery(q) => self.pack_query = q,
             Message::TrackPack => {
-                s.track_pack(&self.pack_query);
-                self.pack_query.clear();
+                if s.track_pack(&self.pack_query) {
+                    self.pack_query.clear();
+                }
             }
             Message::CheckPacks => s.check_packs(),
             Message::SyncPack(id) => s.sync_packs(vec![id]),
@@ -161,7 +162,11 @@ impl Gui {
                 );
             } else {
                 actions = actions
-                    .push(button(get_and_activate).on_press(download(true)).style(theme::primary))
+                    .push(
+                        button(get_and_activate)
+                            .on_press(download(true))
+                            .style(theme::primary),
+                    )
                     .push(button(get).on_press(download(false)).style(theme::quiet));
             }
             item_row(
@@ -348,11 +353,18 @@ impl Gui {
         };
         let (added, removed) = (pending(|p| p.added.len()), pending(|p| p.removed.len()));
         let failed = pending(|p| usize::from(p.error.is_some()));
-        let summary = match (s.settings.packs.len(), s.pack_status.is_empty(), failed, added + removed) {
+        let summary = match (
+            s.settings.packs.len(),
+            s.pack_status.is_empty(),
+            failed,
+            added + removed,
+        ) {
             (0, ..) => "Track a modpack's Workshop collection to keep it complete".to_string(),
             (_, true, ..) => "Not checked yet".to_string(),
             (_, false, 0, 0) => "All packs are in sync".to_string(),
-            (_, false, 0, _) => format!("{added} mod(s) to add, {removed} removed by their authors"),
+            (_, false, 0, _) => {
+                format!("{added} mod(s) to add, {removed} removed by their authors")
+            }
             _ => format!("{failed} pack(s) couldn't be checked; {added} to add, {removed} removed"),
         };
         let mut header = row![
@@ -383,7 +395,9 @@ impl Gui {
             .on_input(Message::PackQuery)
             .on_submit(Message::TrackPack)
             .padding(6),
-            button("Track").on_press(Message::TrackPack).style(theme::quiet),
+            button("Track")
+                .on_press(Message::TrackPack)
+                .style(theme::quiet),
         ]
         .spacing(8);
         let name_of = |id: &String| {
@@ -452,9 +466,13 @@ impl Gui {
                 );
             item_row(info, actions)
         });
-        column![header, container(track).max_width(960), column(rows).spacing(6)]
-            .spacing(8)
-            .into()
+        column![
+            header,
+            container(track).max_width(960),
+            column(rows).spacing(6)
+        ]
+        .spacing(8)
+        .into()
     }
 
     /// Update check results: Workshop mods with a newer version on Steam.
@@ -524,14 +542,18 @@ impl Gui {
 
     pub(crate) fn unsubscribe_button<'a>(&self, id: &str, path: &Path) -> Element<'a, Message> {
         let armed = self.confirm_delete.as_deref() == Some(path);
-        button(if armed { "Confirm unsubscribe" } else { "Unsubscribe" })
-            .on_press(Message::Unsubscribe {
-                id: id.to_string(),
-                path: path.to_path_buf(),
-            })
-            // Brick only once armed: a column of red outlines made danger meaningless.
-            .style(if armed { theme::danger } else { theme::quiet })
-            .into()
+        button(if armed {
+            "Confirm unsubscribe"
+        } else {
+            "Unsubscribe"
+        })
+        .on_press(Message::Unsubscribe {
+            id: id.to_string(),
+            path: path.to_path_buf(),
+        })
+        // Brick only once armed: a column of red outlines made danger meaningless.
+        .style(if armed { theme::danger } else { theme::quiet })
+        .into()
     }
 
     fn delete_button<'a>(

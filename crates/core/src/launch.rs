@@ -79,7 +79,10 @@ fn spawn_executable(exe: &Path, game_install: &Path) -> Result<()> {
 
 /// Hand a URL (`steam://...`, `https://...`) to the OS default handler.
 pub fn open_url(url: &str) -> Result<()> {
-    debug_assert_eq!(STEAM_RUN_URL, format!("steam://run/{RIMWORLD_STEAM_APP_ID}"));
+    debug_assert_eq!(
+        STEAM_RUN_URL,
+        format!("steam://run/{RIMWORLD_STEAM_APP_ID}")
+    );
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

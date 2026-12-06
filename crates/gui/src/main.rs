@@ -369,10 +369,7 @@ impl Gui {
             return task;
         }
         // A newly selected mod's details start at the top, where its name and actions are.
-        Task::batch([
-            task,
-            operation::snap_to(INFO_PANEL, RelativeOffset::START),
-        ])
+        Task::batch([task, operation::snap_to(INFO_PANEL, RelativeOffset::START)])
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -513,10 +510,7 @@ impl Gui {
                 };
                 self.select(p);
                 // Leave the box so the next Enter toggles the selection instead of resubmitting.
-                Task::batch([
-                    self.reveal(),
-                    operation::focus(iced::widget::Id::unique()),
-                ])
+                Task::batch([self.reveal(), operation::focus(iced::widget::Id::unique())])
             }
             other => {
                 // A toggled mod lands in the other list, often far down it.
@@ -548,6 +542,9 @@ impl Gui {
             return;
         };
         let list = self.visible(self.session.is_active(&p));
+        if !list.contains(&p) {
+            return; // hidden by a filter, as Move up/down
+        }
         let next = list.iter().position(|x| *x == p).and_then(|i| {
             list.get(i + 1)
                 .or_else(|| i.checked_sub(1).and_then(|j| list.get(j)))
@@ -1033,8 +1030,10 @@ impl Gui {
                 tooltip(
                     b,
                     container(
-                        text("Ctrl+↑/↓ one row · Ctrl+PgUp/PgDn 20 rows · Ctrl+Home/End to the ends")
-                            .size(12),
+                        text(
+                            "Ctrl+↑/↓ one row · Ctrl+PgUp/PgDn 20 rows · Ctrl+Home/End to the ends",
+                        )
+                        .size(12),
                     )
                     .padding(6)
                     .style(theme::panel),
@@ -1042,8 +1041,14 @@ impl Gui {
                 )
             };
             header = header
-                .push(hint(small_button("Move up", movable.then_some(Message::MoveSelected(-1)))))
-                .push(hint(small_button("Move down", movable.then_some(Message::MoveSelected(1)))));
+                .push(hint(small_button(
+                    "Move up",
+                    movable.then_some(Message::MoveSelected(-1)),
+                )))
+                .push(hint(small_button(
+                    "Move down",
+                    movable.then_some(Message::MoveSelected(1)),
+                )));
         }
         column![
             header,
@@ -1096,7 +1101,11 @@ impl Gui {
                     .width(24),
             )
             // One line per mod: wrapped names made rows uneven; the clip below cuts long ones.
-            .push(text(&m.name).size(14).wrapping(iced::widget::text::Wrapping::None));
+            .push(
+                text(&m.name)
+                    .size(14)
+                    .wrapping(iced::widget::text::Wrapping::None),
+            );
         // Not a button: a button captures the press, so MouseArea would never see the double-click.
         let row_box = container(line)
             .width(Length::Fill)
@@ -1369,9 +1378,13 @@ impl Gui {
             column![
                 row![
                     text(summary).size(16).font(theme::SEMIBOLD),
-                    text(if s.issues.is_empty() { "" } else { "Click one to find the mod" })
-                        .size(12)
-                        .color(theme::DUST),
+                    text(if s.issues.is_empty() {
+                        ""
+                    } else {
+                        "Click one to find the mod"
+                    })
+                    .size(12)
+                    .color(theme::DUST),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -1381,9 +1394,9 @@ impl Gui {
                         .width(Length::Fill)
                         .padding(SCROLLBAR_GUTTER),
                 )
-                    .style(theme::scroll)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
+                .style(theme::scroll)
+                .width(Length::Fill)
+                .height(Length::Fill),
             ]
             .spacing(6),
         )
@@ -1453,7 +1466,9 @@ impl Gui {
             let shown = s.settings.field_display(f);
             let hint = if matches!(
                 f,
-                SettingsField::SteamCmdPath | SettingsField::SteamApiKey | SettingsField::GithubToken
+                SettingsField::SteamCmdPath
+                    | SettingsField::SteamApiKey
+                    | SettingsField::GithubToken
             ) && !shown.is_empty()
             {
                 shown
@@ -1469,7 +1484,11 @@ impl Gui {
                 input = input.secure(true);
             }
             // Under the "Instance" heading the field is just its name.
-            let label = if f == SettingsField::Instance { "Name" } else { f.label() };
+            let label = if f == SettingsField::Instance {
+                "Name"
+            } else {
+                f.label()
+            };
             let mut line = row![text(label).size(14).color(theme::DUST).width(150), input]
                 .spacing(10)
                 .align_y(Alignment::Center);
@@ -1551,7 +1570,10 @@ impl Gui {
                     .color(theme::DUST),
             );
         }
-        scrollable(form).style(theme::scroll).height(Length::Fill).into()
+        scrollable(form)
+            .style(theme::scroll)
+            .height(Length::Fill)
+            .into()
     }
 }
 

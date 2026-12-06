@@ -183,6 +183,8 @@ impl App {
         if first_run {
             session.status = "Set RimWorld paths, then press s to save".into();
         }
+        // First run opens Settings (after the notice); Esc there drops edits like any other visit.
+        let settings_backup = first_run.then(|| session.settings.clone());
         Self {
             session,
             // Only for a new user; the notice is about preview quality, not worth a stop every launch.
@@ -206,7 +208,7 @@ impl App {
             confirm_launch: false,
             confirm_delete: None,
             confirm_save: false,
-            settings_backup: None,
+            settings_backup,
             confirm_settings_save: false,
             help_scroll: 0,
             info_path: None,
@@ -268,7 +270,17 @@ impl App {
 
     /// Drain session workers and fix up UI state they invalidate.
     pub fn poll(&mut self) {
-        for ev in self.session.poll() {
+        // Open Settings edits are a draft until saved: workers see (and may save) the saved
+        // settings, so a pack check landing now can't write edits the user then cancels.
+        if let Some(saved) = self.settings_backup.as_mut() {
+            std::mem::swap(&mut self.session.settings, saved);
+        }
+        let events = self.session.poll();
+        if let Some(saved) = self.settings_backup.as_mut() {
+            std::mem::swap(&mut self.session.settings, saved);
+            self.session.settings.packs = saved.packs.clone(); // titles a pack check fetched
+        }
+        for ev in events {
             match ev {
                 session::Event::Reloaded => {
                     // What `y` would drop may have changed; ask again on the next `w`.
@@ -497,7 +509,9 @@ impl App {
         match self.path_prompt {
             PathPromptKind::Export => self.session.export_list(Path::new(&raw)),
             PathPromptKind::Rule => self.apply_rule_command(&raw),
-            PathPromptKind::Pack => self.session.track_pack(&raw),
+            PathPromptKind::Pack => {
+                self.session.track_pack(&raw);
+            }
         }
     }
 
@@ -535,7 +549,11 @@ impl App {
     pub fn status_line(&self) -> String {
         if self.confirm_save {
             let n = self.session.missing_from_disk.len();
-            let mods = if n == 1 { "1 mod".to_string() } else { format!("{n} mods") };
+            let mods = if n == 1 {
+                "1 mod".to_string()
+            } else {
+                format!("{n} mods")
+            };
             format!(
                 "y saves anyway: {mods} in ModsConfig.xml weren't found on disk and would be dropped"
             )
@@ -746,8 +764,7 @@ impl App {
     pub fn handle_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Repeat {
             let explorer = self.input_mode == InputMode::FileExplorer;
-            let workshop =
-                self.screen == Screen::Workshop && self.input_mode == InputMode::Normal;
+            let workshop = self.screen == Screen::Workshop && self.input_mode == InputMode::Normal;
             let github = self.screen == Screen::Github && self.input_mode == InputMode::Normal;
             let git = self.screen == Screen::Git && self.input_mode == InputMode::Normal;
             let updates = matches!(self.screen, Screen::Updates | Screen::Packs);
@@ -1005,7 +1022,8 @@ impl App {
                 self.edit_buffer.clear();
             }
             KeyCode::Enter => {
-                self.session.settings
+                self.session
+                    .settings
                     .set_text_field(self.settings_field, self.edit_buffer.trim());
                 self.input_mode = InputMode::Normal;
                 self.edit_buffer.clear();
@@ -1064,7 +1082,11 @@ impl App {
         let launch_armed = std::mem::take(&mut self.confirm_launch);
         let save_armed = std::mem::take(&mut self.confirm_save);
         // A disarmed "press y" prompt would make y look broken.
-        if (refresh_armed || quit_armed || launch_armed || save_armed || unsubscribe_armed.is_some())
+        if (refresh_armed
+            || quit_armed
+            || launch_armed
+            || save_armed
+            || unsubscribe_armed.is_some())
             && key.code != KeyCode::Char('y')
         {
             self.session.status.clear();
@@ -1086,12 +1108,16 @@ impl App {
             KeyCode::Char('y') if save_armed => self.save_mods_config(),
             KeyCode::Char('y') => {
                 // Only the mod still selected: a mouse click may have moved the selection.
-                let selected = self.selected_mod().and_then(|m| m.published_file_id.clone());
+                let selected = self
+                    .selected_mod()
+                    .and_then(|m| m.published_file_id.clone());
                 match unsubscribe_armed {
                     Some(id) if Some(&id) == selected.as_ref() => {
                         self.session.unsubscribe_workshop(vec![id]);
                     }
-                    Some(_) => self.session.status = "Selection changed; nothing unsubscribed".into(),
+                    Some(_) => {
+                        self.session.status = "Selection changed; nothing unsubscribed".into()
+                    }
                     None => {}
                 }
             }
@@ -1127,7 +1153,8 @@ impl App {
             KeyCode::Char('g') if self.session.dirty => {
                 self.confirm_launch = true;
                 self.session.status =
-                    "Unsaved changes: press y to run the saved load order, or w to save first".into();
+                    "Unsaved changes: press y to run the saved load order, or w to save first"
+                        .into();
             }
             KeyCode::Char('g') => self.launch_rimworld(),
             KeyCode::Char('t') => self.toggle_user_load_top(),
@@ -1147,7 +1174,10 @@ impl App {
                     self.session.check_packs();
                 }
             }
-            KeyCode::Char('W') => match self.selected_mod().and_then(|m| m.published_file_id.clone()) {
+            KeyCode::Char('W') => match self
+                .selected_mod()
+                .and_then(|m| m.published_file_id.clone())
+            {
                 Some(id) => self.session.open_in_steam(&id),
                 None => self.session.status = "Selected mod is not from the Workshop".into(),
             },
@@ -1248,12 +1278,9 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 let len = self.workshop_items.len();
-                if let Some(i) = list_index_at(
-                    self.workshop_area,
-                    self.workshop_state.offset(),
-                    row,
-                    len,
-                ) {
+                if let Some(i) =
+                    list_index_at(self.workshop_area, self.workshop_state.offset(), row, len)
+                {
                     self.workshop_selected = i;
                     self.workshop_state.select(Some(i));
                 }
@@ -1415,7 +1442,9 @@ impl App {
                     Some(id) if Some(&id) == selected.as_ref() => {
                         self.session.unsubscribe_workshop(vec![id]);
                     }
-                    Some(_) => self.session.status = "Selection changed; nothing unsubscribed".into(),
+                    Some(_) => {
+                        self.session.status = "Selection changed; nothing unsubscribed".into()
+                    }
                     None => {}
                 }
             }
@@ -1488,12 +1517,9 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 let len = self.github_mods.mods.len();
-                if let Some(i) = list_index_at(
-                    self.github_area,
-                    self.github_state.offset(),
-                    row,
-                    len,
-                ) {
+                if let Some(i) =
+                    list_index_at(self.github_area, self.github_state.offset(), row, len)
+                {
                     self.github_selected = i;
                     self.github_state.select(Some(i));
                 }
@@ -1715,10 +1741,22 @@ fn wheel_pane_lines(streak: u32) -> u16 {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_draft_survives_polling_and_esc_drops_it() {
+        // Default settings: first run, no game folder, so no scan or file write starts.
+        let mut app = App::new(Settings::default());
+        app.screen = Screen::Settings;
+        let draft = std::path::PathBuf::from("C:/draft");
+        app.session.settings.local_mods = draft.clone();
+        app.poll();
+        assert_eq!(app.session.settings.local_mods, draft);
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.session.settings.local_mods, std::path::PathBuf::new());
+    }
 
     #[test]
     fn spinner_cycles_through_frames() {

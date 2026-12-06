@@ -160,7 +160,8 @@ impl Settings {
     pub fn config_file_path() -> Option<PathBuf> {
         // Core tests must never write the user's real settings, rules or databases.
         if cfg!(test) {
-            let dir = std::env::temp_dir().join(format!("rimdeck-test-config-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("rimdeck-test-config-{}", std::process::id()));
             return Some(dir.join("settings.toml"));
         }
         let dirs = directories::ProjectDirs::from("", "rimdeck", "rimdeck")?;
@@ -545,7 +546,11 @@ fn migrate_config_dir(old: &Path, new: &Path) {
         let to = new.join(entry.file_name());
         if !to.exists() {
             if let Err(e) = fs::rename(entry.path(), &to) {
-                tracing::warn!("could not move {} to {}: {e}", entry.path().display(), to.display());
+                tracing::warn!(
+                    "could not move {} to {}: {e}",
+                    entry.path().display(),
+                    to.display()
+                );
             }
         }
     }
@@ -585,7 +590,11 @@ mod tests {
         };
         s.switch_instance("Modded");
         assert_eq!(s.instance_name(), "Modded");
-        assert_eq!(s.game_install, PathBuf::from("C:/RimA"), "new instance copies paths");
+        assert_eq!(
+            s.game_install,
+            PathBuf::from("C:/RimA"),
+            "new instance copies paths"
+        );
         s.game_install = "C:/RimB".into();
         s.switch_instance("Default");
         assert_eq!(s.game_install, PathBuf::from("C:/RimA"));
@@ -595,9 +604,15 @@ mod tests {
         assert_eq!(s.instances.len(), 1);
         let round: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
         assert_eq!(round.instances, s.instances);
-        assert!(s.field_display(SettingsField::Instance).contains("others: Default"));
+        assert!(s
+            .field_display(SettingsField::Instance)
+            .contains("others: Default"));
         s.set_text_field(SettingsField::Instance, "-Modded");
-        assert_eq!(s.instance_name(), "Modded", "the active instance is not removed");
+        assert_eq!(
+            s.instance_name(),
+            "Modded",
+            "the active instance is not removed"
+        );
         s.set_text_field(SettingsField::Instance, "- Default");
         assert!(s.instances.is_empty());
     }

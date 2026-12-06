@@ -102,7 +102,10 @@ impl GitReport {
                 format!("Git: cloned {origin} @{short_sha}{warn}")
             }
             Self::Checked { items } => {
-                let updates = items.iter().filter(|i| i.behind.is_some_and(|n| n > 0)).count();
+                let updates = items
+                    .iter()
+                    .filter(|i| i.behind.is_some_and(|n| n > 0))
+                    .count();
                 let errors = items.iter().filter(|i| i.error.is_some()).count();
                 if items.is_empty() {
                     "Git: no repositories to check".into()
@@ -120,10 +123,7 @@ impl GitReport {
                 if bad == 0 {
                     format!("Git: pulled {ok} mod(s)")
                 } else if ok == 0 {
-                    let detail = failed
-                        .first()
-                        .map(|(_, m)| m.as_str())
-                        .unwrap_or("failed");
+                    let detail = failed.first().map(|(_, m)| m.as_str()).unwrap_or("failed");
                     format!("Git: 0 ok, {bad} failed ({detail})")
                 } else {
                     format!("Git: {ok} ok, {bad} failed")
@@ -163,7 +163,10 @@ pub fn parse_git_url(input: &str) -> Option<ParsedGitUrl> {
 
 fn parse_https(url: &str) -> Option<ParsedGitUrl> {
     let (scheme, rest) = url.split_once("://")?;
-    let rest = rest.split_once('@').map(|(_, hostpath)| hostpath).unwrap_or(rest);
+    let rest = rest
+        .split_once('@')
+        .map(|(_, hostpath)| hostpath)
+        .unwrap_or(rest);
     let (host, path) = rest.split_once('/')?;
     if host.is_empty() {
         return None;
@@ -463,10 +466,7 @@ fn clone_one(
                     Err(e) => return GitReport::Failed(e.to_string()),
                 }
             }
-            return GitReport::Failed(format!(
-                "folder already exists: {}",
-                dest.display()
-            ));
+            return GitReport::Failed(format!("folder already exists: {}", dest.display()));
         }
         return GitReport::Failed(format!(
             "path already exists and is not a git clone: {}",
@@ -492,7 +492,8 @@ fn clone_one(
         let _ = fs::remove_dir_all(dest);
         return GitReport::Failed(e.to_string());
     }
-    let origin = git_output(dest, &["remote", "get-url", "origin"]).unwrap_or_else(|_| clone_url.to_string());
+    let origin = git_output(dest, &["remote", "get-url", "origin"])
+        .unwrap_or_else(|_| clone_url.to_string());
     let short_sha = git_output(dest, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     let warning = if !has_about_xml(dest) {
         Some("cloned repo has no About/About.xml".into())
@@ -604,7 +605,8 @@ fn pull_one(path: &Path) -> Result<String> {
 
 fn commits_behind(path: &Path, branch: &str) -> Option<u64> {
     let remote = format!("origin/{branch}");
-    count_ahead(path, "HEAD", &remote).or_else(|| count_ahead(path, "HEAD", "@{upstream}"))
+    // The configured upstream first: that is what `git pull` follows.
+    count_ahead(path, "HEAD", "@{upstream}").or_else(|| count_ahead(path, "HEAD", &remote))
 }
 
 fn count_ahead(path: &Path, from: &str, to: &str) -> Option<u64> {
@@ -843,7 +845,11 @@ mod tests {
         assert!(cli(&["rev-parse", "HEAD"]).starts_with(&info.short_sha));
         assert_eq!(info.short_sha.len(), 7);
 
-        fs::write(work.join("About").join("About.xml"), b"<ModMetaData>2</ModMetaData>").unwrap();
+        fs::write(
+            work.join("About").join("About.xml"),
+            b"<ModMetaData>2</ModMetaData>",
+        )
+        .unwrap();
         git_output_cwd(Some(&work), &["add", "."]).unwrap();
         git_output_cwd(Some(&work), &["commit", "-m", "two"]).unwrap();
         git_output_cwd(Some(&work), &["push"]).unwrap();
