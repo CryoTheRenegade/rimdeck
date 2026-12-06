@@ -570,7 +570,7 @@ fn check_one(path: &Path) -> GitCheckResult {
         short_sha: git_output(path, &["rev-parse", "--short", "HEAD"]).unwrap_or(short_sha),
         behind,
         error: if behind.is_none() {
-            Some("upstream branch not found (deleted on the remote?)".into())
+            Some("upstream branch not found".into())
         } else {
             None
         },

@@ -1176,17 +1176,14 @@ fn draw_git(frame: &mut Frame, app: &mut App) {
                 Some(n) => format!("{n} behind"),
                 None => "—".into(),
             };
-            let err = item
-                .error
-                .as_deref()
-                .map(|e| format!("  ({e})"))
-                .unwrap_or_default();
             let at = if item.branch == "HEAD" {
                 format!("detached at {}", item.short_sha)
             } else {
                 format!("{} {}", item.branch, item.short_sha)
             };
-            let label = format!("{}  {}  {at}  {behind}{err}", item.name, item.origin);
+            // Status (or the error) before the long URL, so a narrow terminal doesn't clip it.
+            let status = item.error.clone().unwrap_or(behind);
+            let label = format!("{}  {status}  {at}  {}", item.name, item.origin);
             let style = if item.has_update() {
                 Style::default().fg(OCHRE)
             } else if item.error.is_some() {
