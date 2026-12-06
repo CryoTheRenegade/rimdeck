@@ -535,9 +535,12 @@ fn fetch_for(path: &Path, detached: bool) -> Result<String> {
     if detached {
         git_output(path, &["fetch", "origin", &format!("+HEAD:{UPSTREAM_REF}")])
     } else {
-        // No remote named: git fetches the branch's own remote (origin when none is set), so
-        // @{upstream} is fresh even when the branch tracks another remote.
-        git_output(path, &["fetch", "--prune"])
+        // The branch's own remote (origin when none is set), named so `fetch.all` can't widen it:
+        // @{upstream} is then fresh even when the branch tracks a remote other than origin.
+        let remote = git_output(path, &["symbolic-ref", "--short", "HEAD"])
+            .and_then(|b| git_output(path, &["config", &format!("branch.{b}.remote")]))
+            .unwrap_or_else(|_| "origin".into());
+        git_output(path, &["fetch", "--prune", &remote])
     }
 }
 
@@ -567,7 +570,7 @@ fn check_one(path: &Path) -> GitCheckResult {
         short_sha: git_output(path, &["rev-parse", "--short", "HEAD"]).unwrap_or(short_sha),
         behind,
         error: if behind.is_none() {
-            Some("no origin tracking branch".into())
+            Some("upstream branch not found (deleted on the remote?)".into())
         } else {
             None
         },
@@ -606,9 +609,12 @@ fn pull_one(path: &Path) -> Result<String> {
 }
 
 fn commits_behind(path: &Path, branch: &str) -> Option<u64> {
-    let remote = format!("origin/{branch}");
-    // The configured upstream first: that is what `git pull` follows.
-    count_ahead(path, "HEAD", "@{upstream}").or_else(|| count_ahead(path, "HEAD", &remote))
+    // A configured upstream is what `git pull` follows; if it is gone, report that instead of
+    // comparing with origin/<branch>, which Pull would not use.
+    if git_output(path, &["config", &format!("branch.{branch}.merge")]).is_ok() {
+        return count_ahead(path, "HEAD", "@{upstream}");
+    }
+    count_ahead(path, "HEAD", &format!("origin/{branch}"))
 }
 
 fn count_ahead(path: &Path, from: &str, to: &str) -> Option<u64> {
@@ -861,6 +867,14 @@ mod tests {
         pull_one(&dest).unwrap();
         let after = check_one(&dest);
         assert_eq!(after.behind, Some(0));
+
+        // A configured upstream that no longer exists is reported, not swapped for origin/<branch>.
+        let merge_key = format!("branch.{}.merge", after.branch);
+        let merge = cli(&["config", &merge_key]);
+        cli(&["config", &merge_key, "refs/heads/gone"]);
+        let gone = check_one(&dest);
+        assert!(gone.behind.is_none() && gone.error.is_some(), "{gone:?}");
+        cli(&["config", &merge_key, &merge]);
 
         // A detached clone is counted against, and fast-forwarded to, the default branch.
         git_output(&dest, &["checkout", "--detach", "HEAD~1"]).unwrap();
