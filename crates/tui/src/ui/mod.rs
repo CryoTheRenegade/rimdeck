@@ -1182,7 +1182,12 @@ fn draw_git(frame: &mut Frame, app: &mut App) {
                 format!("{} {}", item.branch, item.short_sha)
             };
             // Status (or the error) before the long URL, so a narrow terminal doesn't clip it.
-            let status = item.error.clone().unwrap_or(behind);
+            // First line only: git's stderr often adds hint lines that would push the row apart.
+            let status = item
+                .error
+                .as_deref()
+                .and_then(|e| e.lines().next())
+                .map_or(behind, str::to_string);
             let label = format!("{}  {status}  {at}  {}", item.name, item.origin);
             let style = if item.has_update() {
                 Style::default().fg(OCHRE)
