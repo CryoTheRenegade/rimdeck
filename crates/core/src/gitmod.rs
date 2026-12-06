@@ -535,7 +535,9 @@ fn fetch_for(path: &Path, detached: bool) -> Result<String> {
     if detached {
         git_output(path, &["fetch", "origin", &format!("+HEAD:{UPSTREAM_REF}")])
     } else {
-        git_output(path, &["fetch", "--prune", "origin"])
+        // No remote named: git fetches the branch's own remote (origin when none is set), so
+        // @{upstream} is fresh even when the branch tracks another remote.
+        git_output(path, &["fetch", "--prune"])
     }
 }
 

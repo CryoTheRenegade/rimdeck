@@ -10,14 +10,16 @@ use rimdeck_core::settings::SettingsField;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     match app.screen {
-        Screen::Main => draw_main(frame, app),
+        Screen::Main => {
+            draw_main(frame, app);
+        }
         Screen::Settings => {
             draw_main(frame, app);
             draw_settings(frame, app);
         }
         Screen::Help => {
-            draw_main(frame, app);
-            draw_help(frame, app);
+            let footer = draw_main(frame, app);
+            draw_help(frame, app, footer);
         }
         Screen::Workshop => {
             draw_main(frame, app);
@@ -119,7 +121,8 @@ fn plural(n: usize, word: &str) -> String {
     }
 }
 
-fn draw_main(frame: &mut Frame, app: &mut App) {
+/// Returns the footer height, so a centred overlay can stay clear of the status line.
+fn draw_main(frame: &mut Frame, app: &mut App) -> u16 {
     let area = frame.area();
     let (status_rows, help_rows) = footer_rows(
         &format!(
@@ -157,6 +160,7 @@ fn draw_main(frame: &mut Frame, app: &mut App) {
     app.active_area = main[1];
     app.info_area = main[2];
     app.issues_area = chunks[1];
+    status_rows + help_rows
 }
 
 fn field_line<'a>(label: &'a str, value: String) -> Line<'a> {
@@ -1264,8 +1268,14 @@ fn draw_path_prompt(frame: &mut Frame, app: &App) {
     );
 }
 
-fn draw_help(frame: &mut Frame, app: &mut App) {
-    let area = centered(frame.area(), 76, 40);
+fn draw_help(frame: &mut Frame, app: &mut App, footer: u16) {
+    // Above the footer: the status (a scan or download failure) stays readable while help is open.
+    let room = frame.area();
+    let room = Rect {
+        height: room.height.saturating_sub(footer),
+        ..room
+    };
+    let area = centered(room, 76, 40);
     frame.render_widget(Clear, area);
     let text = "\
 rimdeck — RimSort-style RimWorld mod manager
@@ -1380,6 +1390,22 @@ mod tests {
             .expect("the Tab row");
         assert_eq!(buf[(x, y)].fg, VERDIGRIS);
         assert_eq!(buf[(x + 20, y)].bg, PLATE);
+    }
+
+    #[test]
+    fn help_leaves_the_status_visible_on_short_terminals() {
+        let mut app = App::new(rimdeck_core::settings::Settings::default());
+        app.screen = Screen::Help;
+        app.session.status = "Download failed: disk full".into();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let all: String = (0..24)
+            .flat_map(|y| (0..100).map(move |x| (x, y)))
+            .map(|(x, y)| buf[(x, y)].symbol().to_string())
+            .collect();
+        assert!(all.contains("Download failed: disk full"));
     }
 
     #[test]

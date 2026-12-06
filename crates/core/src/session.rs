@@ -1563,6 +1563,8 @@ impl Session {
             });
         }
         if let Err(e) = self.settings.save() {
+            // Not tracked after all: drop them so a retry isn't "Already tracking".
+            self.settings.packs.retain(|p| !new.contains(&p.id));
             self.status = format!("Could not save settings: {e}");
             return false;
         }
