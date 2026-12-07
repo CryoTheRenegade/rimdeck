@@ -55,10 +55,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     // Overlays cover the footer, so keep the status (and any "press y" prompt) on the last row.
     let status = app.status_line();
     let overlay = !matches!(app.screen, Screen::Main | Screen::Help)
-        || matches!(
-            app.input_mode,
-            InputMode::FileExplorer | InputMode::PathPrompt
-        );
+        || app.input_mode == InputMode::FileExplorer; // the path prompt leaves the footer clear
     if overlay && !status.is_empty() {
         let area = frame.area();
         let row = Rect {

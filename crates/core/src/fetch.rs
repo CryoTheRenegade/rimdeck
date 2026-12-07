@@ -286,19 +286,20 @@ fn extract_from_zip(bytes: &[u8], filename: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Write a sibling temp file, then rename it over `path`, so a failed write never truncates it.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
     {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
+    // rename replaces an existing file on Windows and Unix alike.
     fs::rename(&tmp, path)?;
     Ok(())
 }

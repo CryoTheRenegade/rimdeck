@@ -379,6 +379,7 @@ impl Session {
         self.updates_checked = false;
         self.pack_status.clear();
         self.git_items.clear();
+        self.updates_from = None; // a check still running describes the old list
         self.start_scan(false);
     }
 
@@ -1388,6 +1389,10 @@ impl Session {
     pub fn check_workshop_updates(&mut self) {
         if self.updates_rx.is_some() {
             self.status = "Already checking for Workshop updates".into();
+            return;
+        }
+        if self.loaded_paths != Some(scan_paths(&self.settings)) {
+            self.status = "Updates: the mod list is still loading".into();
             return;
         }
         let mods: Vec<(String, String, PathBuf)> = self

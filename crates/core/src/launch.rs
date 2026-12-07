@@ -41,10 +41,13 @@ fn save_data_folder(config_dir: &Path, default_config: Option<&Path>) -> Result<
     if config_dir.as_os_str().is_empty() || default_config.is_none_or(|d| d == config_dir) {
         return Ok(None);
     }
+    // The game starts in its install folder, so a relative path must be resolved here first.
+    let config_dir = std::path::absolute(config_dir)?;
+    let named_config = config_dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("Config"));
     match config_dir.parent() {
-        Some(parent) if config_dir.file_name().is_some_and(|n| n == "Config") => {
-            Ok(Some(parent.to_path_buf()))
-        }
+        Some(parent) if named_config => Ok(Some(parent.to_path_buf())),
         _ => Err(Error::Launch(
             "RimWorld only reads a custom Config dir from a folder named Config".into(),
         )),
@@ -215,6 +218,11 @@ mod tests {
             Some(PathBuf::from("D:/Rim2"))
         );
         assert!(save_data_folder(Path::new("D:/Rim2/Settings"), Some(default)).is_err());
+        let relative = save_data_folder(Path::new("Rim3/config"), Some(default)).unwrap();
+        assert_eq!(
+            relative,
+            Some(std::env::current_dir().unwrap().join("Rim3"))
+        );
     }
 
     #[test]

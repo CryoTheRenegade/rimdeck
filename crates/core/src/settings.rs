@@ -270,11 +270,8 @@ impl Settings {
     pub fn save(&self) -> Result<PathBuf> {
         let path = Self::config_file_path()
             .ok_or_else(|| Error::Settings("could not determine config directory".into()))?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let text = toml::to_string_pretty(self).map_err(|e| Error::Settings(e.to_string()))?;
-        fs::write(&path, text)?;
+        crate::fetch::write_atomic(&path, text.as_bytes())?;
         Ok(path)
     }
 
