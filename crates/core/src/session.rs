@@ -1391,8 +1391,13 @@ impl Session {
             self.status = "Already checking for Workshop updates".into();
             return;
         }
+        // A running scan (even of the same folders) is about to replace `mods`.
+        if self.scan_rx.is_some() {
+            self.status = "Updates: wait for the mod list to finish loading".into();
+            return;
+        }
         if self.loaded_paths != Some(scan_paths(&self.settings)) {
-            self.status = "Updates: the mod list is still loading".into();
+            self.status = "Updates: mod list is not loaded for the current paths (rescan)".into();
             return;
         }
         let mods: Vec<(String, String, PathBuf)> = self

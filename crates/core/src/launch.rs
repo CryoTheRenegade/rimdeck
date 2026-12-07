@@ -45,7 +45,8 @@ fn save_data_folder(config_dir: &Path, default_config: Option<&Path>) -> Result<
     let config_dir = std::path::absolute(config_dir)?;
     let named_config = config_dir
         .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("Config"));
+        // Only Windows folders ignore case; elsewhere the game reads exactly `Config`.
+        .is_some_and(|n| n == "Config" || (cfg!(windows) && n.eq_ignore_ascii_case("Config")));
     match config_dir.parent() {
         Some(parent) if named_config => Ok(Some(parent.to_path_buf())),
         _ => Err(Error::Launch(
@@ -218,7 +219,7 @@ mod tests {
             Some(PathBuf::from("D:/Rim2"))
         );
         assert!(save_data_folder(Path::new("D:/Rim2/Settings"), Some(default)).is_err());
-        let relative = save_data_folder(Path::new("Rim3/config"), Some(default)).unwrap();
+        let relative = save_data_folder(Path::new("Rim3/Config"), Some(default)).unwrap();
         assert_eq!(
             relative,
             Some(std::env::current_dir().unwrap().join("Rim3"))
