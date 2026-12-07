@@ -299,8 +299,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-        drop(f); // some Windows volumes (FAT, SMB) refuse to rename a file that is still open
-                 // rename replaces an existing file on Windows and Unix alike.
+        // Some Windows volumes (FAT, SMB) refuse to rename a file that is still open.
+        drop(f);
+        // rename replaces an existing file on Windows and Unix alike.
         fs::rename(&tmp, path)
     })();
     if written.is_err() {
