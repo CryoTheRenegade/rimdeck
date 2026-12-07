@@ -77,29 +77,21 @@ pub fn find_executable(game_install: &Path) -> Option<PathBuf> {
 }
 
 /// The game reads `<parent>/Config`: true when that is `config_dir`, by name or, on a
-/// case-insensitive disk (Windows, usually macOS), as the same folder under another case.
+/// case-insensitive folder (usual on Windows and macOS), as the same folder under another case.
 fn is_game_config_dir(config_dir: &Path, parent: &Path) -> bool {
-    let name = config_dir.file_name();
-    if name.is_some_and(|n| n == "Config") {
+    if config_dir.file_name().is_some_and(|n| n == "Config") {
         return true;
     }
-    #[cfg(windows)]
-    let same = {
-        let _ = parent; // NTFS folders ignore case
-        name.is_some_and(|n| n.eq_ignore_ascii_case("Config"))
-    };
+    let game_reads = parent.join("Config");
     #[cfg(unix)]
-    let same = {
+    let id = |p: &Path| {
         use std::os::unix::fs::MetadataExt;
-        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
-        id(config_dir).is_some() && id(config_dir) == id(&parent.join("Config"))
+        std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
     };
-    #[cfg(not(any(windows, unix)))]
-    let same = {
-        let _ = parent;
-        false
-    };
-    same
+    // Windows resolves both to the on-disk names, so a case-sensitive folder holding both differs.
+    #[cfg(not(unix))]
+    let id = |p: &Path| std::fs::canonicalize(p).ok();
+    id(config_dir).is_some() && id(config_dir) == id(&game_reads)
 }
 
 fn spawn_executable(exe: &Path, game_install: &Path, save_data: Option<&Path>) -> Result<()> {
@@ -225,6 +217,19 @@ mod tests {
         let exe = dir.join("RimWorldWin64.exe");
         fs::write(&exe, b"").unwrap();
         assert_eq!(find_executable(&dir).as_deref(), Some(exe.as_path()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lowercase_config_counts_only_when_the_game_would_open_it() {
+        let dir = std::env::temp_dir().join(format!("rimdeck-cfgcase-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let lower = dir.join("config");
+        fs::create_dir_all(&lower).unwrap();
+        // Does `<dir>/Config` open the same folder? Depends on the filesystem's case rules.
+        let insensitive = dir.join("Config").is_dir();
+        assert_eq!(is_game_config_dir(&lower, &dir), insensitive);
+        assert!(!is_game_config_dir(&dir.join("missing"), &dir));
         let _ = fs::remove_dir_all(&dir);
     }
 
