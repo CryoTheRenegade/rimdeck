@@ -295,14 +295,17 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     // Per process: the GUI and TUI may save the same file at once.
     tmp.push(format!(".{}.tmp", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp);
-    {
+    let written = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        // rename replaces an existing file on Windows and Unix alike.
+        fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    // rename replaces an existing file on Windows and Unix alike.
-    fs::rename(&tmp, path)?;
-    Ok(())
+    Ok(written?)
 }
 
 fn load_cache(path: &Path) -> HttpCache {

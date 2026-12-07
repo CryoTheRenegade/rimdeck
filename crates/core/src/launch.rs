@@ -43,12 +43,8 @@ fn save_data_folder(config_dir: &Path, default_config: Option<&Path>) -> Result<
     }
     // The game starts in its install folder, so a relative path must be resolved here first.
     let config_dir = std::path::absolute(config_dir)?;
-    let named_config = config_dir
-        .file_name()
-        // Only Windows folders ignore case; elsewhere the game reads exactly `Config`.
-        .is_some_and(|n| n == "Config" || (cfg!(windows) && n.eq_ignore_ascii_case("Config")));
     match config_dir.parent() {
-        Some(parent) if named_config => Ok(Some(parent.to_path_buf())),
+        Some(parent) if is_game_config_dir(&config_dir, parent) => Ok(Some(parent.to_path_buf())),
         _ => Err(Error::Launch(
             "RimWorld only reads a custom Config dir from a folder named Config".into(),
         )),
@@ -78,6 +74,32 @@ pub fn find_executable(game_install: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The game reads `<parent>/Config`: true when that is `config_dir`, by name or, on a
+/// case-insensitive disk (Windows, usually macOS), as the same folder under another case.
+fn is_game_config_dir(config_dir: &Path, parent: &Path) -> bool {
+    let name = config_dir.file_name();
+    if name.is_some_and(|n| n == "Config") {
+        return true;
+    }
+    #[cfg(windows)]
+    let same = {
+        let _ = parent; // NTFS folders ignore case
+        name.is_some_and(|n| n.eq_ignore_ascii_case("Config"))
+    };
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        id(config_dir).is_some() && id(config_dir) == id(&parent.join("Config"))
+    };
+    #[cfg(not(any(windows, unix)))]
+    let same = {
+        let _ = parent;
+        false
+    };
+    same
 }
 
 fn spawn_executable(exe: &Path, game_install: &Path, save_data: Option<&Path>) -> Result<()> {
