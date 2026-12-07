@@ -92,6 +92,8 @@ pub struct Session {
     git_job_gen: u64,
     /// Instance and folders a collection import started in; its result applies only there.
     collection_from: Option<(u64, ScanPaths)>,
+    /// Instance and scanned folders an update check started from; its result applies only there.
+    updates_from: Option<(u64, Option<ScanPaths>)>,
     github_auto_after_check: bool,
     git_rx: Option<Receiver<GitMsg>>,
     dbbuild_rx: Option<Receiver<std::result::Result<String, String>>>,
@@ -302,6 +304,7 @@ impl Session {
             github_job_gen: 0,
             git_job_gen: 0,
             collection_from: None,
+            updates_from: None,
             github_auto_after_check: false,
             git_rx: None,
             loaded_paths: None,
@@ -375,6 +378,7 @@ impl Session {
         self.workshop_updates.clear();
         self.updates_checked = false;
         self.pack_status.clear();
+        self.git_items.clear();
         self.start_scan(false);
     }
 
@@ -859,7 +863,12 @@ impl Session {
         } else {
             ""
         };
-        self.status = match launch::launch_game(&self.settings.game_install) {
+        let default_config = crate::paths::default_config_dir();
+        self.status = match launch::launch_game(
+            &self.settings.game_install,
+            &self.settings.config_dir,
+            default_config.as_deref(),
+        ) {
             Ok(LaunchKind::Executable(exe)) => format!("Launched {}{dirty_note}", exe.display()),
             Ok(LaunchKind::SteamProtocol) => {
                 format!("Launched {}{dirty_note}", launch::STEAM_RUN_URL)
@@ -1401,6 +1410,7 @@ impl Session {
             }) {
             Ok(_) => {
                 self.updates_rx = Some(rx);
+                self.updates_from = Some((self.instance_gen, self.loaded_paths.clone()));
                 self.status = format!("Checking {count} Workshop mods for updates...");
             }
             Err(e) => self.status = format!("Could not start update check: {e}"),
@@ -1412,7 +1422,11 @@ impl Session {
             return;
         };
         self.updates_rx = None;
+        let current = Some((self.instance_gen, Some(scan_paths(&self.settings))));
         match result {
+            Ok(Ok(_)) if self.updates_from.take() != current => {
+                self.status = "Update check ignored: the instance or folders changed while it ran. Check again".into();
+            }
             Ok(Ok(list)) => {
                 self.updates_checked = true;
                 self.status = match list.len() {
@@ -1707,6 +1721,7 @@ impl Session {
         {
             return; // nothing recorded; the reason is in `status`
         }
+        let before = (self.pack_status.clone(), self.settings.packs.clone());
         let mut added = Vec::new();
         let mut removed = Vec::new();
         for status in self.pack_status.iter_mut().filter(|p| ids.contains(&p.id)) {
@@ -1725,6 +1740,7 @@ impl Session {
             }
         }
         if let Err(e) = self.settings.save() {
+            (self.pack_status, self.settings.packs) = before;
             self.status = format!("Could not save settings: {e}");
             return;
         }
@@ -2120,6 +2136,11 @@ impl Session {
     // ---- git clones -------------------------------------------------------
 
     pub fn refresh_git_items(&mut self) {
+        // Until the current paths are scanned, `mods` is another install's: no Delete targets there.
+        if self.loaded_paths != Some(scan_paths(&self.settings)) {
+            self.git_items.clear();
+            return;
+        }
         let tracked: Vec<PathBuf> = self
             .github_mods
             .mods

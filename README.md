@@ -123,7 +123,7 @@ Git mods (`G`) clone and `git pull --ff-only` HEAD, matching RimSort’s “Add 
 
 ## Paths
 
-Settings are stored in the platform config directory (on Windows: `%APPDATA%\rimdeck\rimdeck\config\settings.toml`). Game, workshop, and config folders are auto-detected from Steam when possible.
+Settings are stored in the platform config directory (on Windows: `%APPDATA%\rimdeck\rimdeck\config\settings.toml`). Game, workshop, and config folders are auto-detected from Steam when possible. With a custom Config dir (one named `Config`), Run game starts the exe with `-savedatafolder=` its parent so the game reads the list you saved.
 
 ## Releasing binaries
 

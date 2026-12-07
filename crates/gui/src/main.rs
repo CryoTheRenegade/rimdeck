@@ -784,6 +784,8 @@ impl Gui {
                 self.confirm_settings = false;
                 if s.save_settings() {
                     self.view = View::Mods;
+                } else {
+                    s.settings = before; // the draft stays in the form for a retry
                 }
             }
             other => self.apply_manage(other),
@@ -1227,7 +1229,13 @@ impl Gui {
             let deps = m
                 .dependencies
                 .iter()
-                .map(|d| d.display_name.as_str())
+                .map(|d| {
+                    if d.display_name.is_empty() {
+                        d.package_id.as_str()
+                    } else {
+                        d.display_name.as_str()
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             col = col.push(field("Requires", deps));

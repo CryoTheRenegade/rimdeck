@@ -13,13 +13,42 @@ pub enum LaunchKind {
 }
 
 /// Prefer a local RimWorld executable; fall back to `steam://run/294100`.
-pub fn launch_game(game_install: &Path) -> Result<LaunchKind> {
+/// `config_dir` is the Config folder rimdeck saved to; when it is not the game's default
+/// (`default_config`), the exe gets `-savedatafolder=` its parent, as RimWorld reads
+/// `<save data folder>/Config`.
+pub fn launch_game(
+    game_install: &Path,
+    config_dir: &Path,
+    default_config: Option<&Path>,
+) -> Result<LaunchKind> {
+    let save_data = save_data_folder(config_dir, default_config)?;
     if let Some(exe) = find_executable(game_install) {
-        spawn_executable(&exe, game_install)?;
+        spawn_executable(&exe, game_install, save_data.as_deref())?;
         return Ok(LaunchKind::Executable(exe));
+    }
+    if save_data.is_some() {
+        return Err(Error::Launch(
+            "no RimWorld exe in the game install, and Steam can't be pointed at a custom Config dir"
+                .into(),
+        ));
     }
     open_url(STEAM_RUN_URL)?;
     Ok(LaunchKind::SteamProtocol)
+}
+
+/// The `-savedatafolder` for a custom Config dir; None when it is the game's default.
+fn save_data_folder(config_dir: &Path, default_config: Option<&Path>) -> Result<Option<PathBuf>> {
+    if config_dir.as_os_str().is_empty() || default_config.is_none_or(|d| d == config_dir) {
+        return Ok(None);
+    }
+    match config_dir.parent() {
+        Some(parent) if config_dir.file_name().is_some_and(|n| n == "Config") => {
+            Ok(Some(parent.to_path_buf()))
+        }
+        _ => Err(Error::Launch(
+            "RimWorld only reads a custom Config dir from a folder named Config".into(),
+        )),
+    }
 }
 
 pub fn find_executable(game_install: &Path) -> Option<PathBuf> {
@@ -47,13 +76,17 @@ pub fn find_executable(game_install: &Path) -> Option<PathBuf> {
     None
 }
 
-fn spawn_executable(exe: &Path, game_install: &Path) -> Result<()> {
+fn spawn_executable(exe: &Path, game_install: &Path, save_data: Option<&Path>) -> Result<()> {
+    let save_arg = save_data.map(|p| format!("-savedatafolder={}", p.display()));
     #[cfg(target_os = "macos")]
     {
         if exe.extension().and_then(|e| e.to_str()) == Some("app") || exe.is_dir() {
             let mut cmd = Command::new("open");
-            cmd.arg(exe)
-                .stdin(Stdio::null())
+            cmd.arg(exe);
+            if let Some(arg) = &save_arg {
+                cmd.arg("--args").arg(arg);
+            }
+            cmd.stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             cmd.spawn().map_err(|e| Error::Launch(e.to_string()))?;
@@ -62,7 +95,8 @@ fn spawn_executable(exe: &Path, game_install: &Path) -> Result<()> {
     }
 
     let mut cmd = Command::new(exe);
-    cmd.current_dir(game_install)
+    cmd.args(&save_arg)
+        .current_dir(game_install)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -166,6 +200,21 @@ mod tests {
         fs::write(&exe, b"").unwrap();
         assert_eq!(find_executable(&dir).as_deref(), Some(exe.as_path()));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_config_dir_becomes_save_data_folder() {
+        let default = Path::new("C:/Users/x/LocalLow/RimWorld/Config");
+        assert_eq!(save_data_folder(default, Some(default)).unwrap(), None);
+        assert_eq!(
+            save_data_folder(Path::new(""), Some(default)).unwrap(),
+            None
+        );
+        assert_eq!(
+            save_data_folder(Path::new("D:/Rim2/Config"), Some(default)).unwrap(),
+            Some(PathBuf::from("D:/Rim2"))
+        );
+        assert!(save_data_folder(Path::new("D:/Rim2/Settings"), Some(default)).is_err());
     }
 
     #[test]

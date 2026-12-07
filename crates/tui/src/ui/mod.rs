@@ -54,7 +54,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     // Overlays cover the footer, so keep the status (and any "press y" prompt) on the last row.
     let status = app.status_line();
-    if !matches!(app.screen, Screen::Main | Screen::Help) && !status.is_empty() {
+    let overlay = !matches!(app.screen, Screen::Main | Screen::Help)
+        || matches!(
+            app.input_mode,
+            InputMode::FileExplorer | InputMode::PathPrompt
+        );
+    if overlay && !status.is_empty() {
         let area = frame.area();
         let row = Rect {
             y: area.bottom().saturating_sub(1),
@@ -441,7 +446,16 @@ fn draw_warnings(frame: &mut Frame, app: &App, area: Rect) {
     } else if app.issues.is_empty() {
         title("No problems found", String::new())
     } else {
-        title("Problems", issues::summary(&app.issues))
+        let rows = usize::from(area.height.saturating_sub(2));
+        let hint = if app.issues.len() > rows {
+            "  [ ] scroll"
+        } else {
+            ""
+        };
+        title(
+            "Problems",
+            format!("{}{hint}", issues::summary(&app.issues)),
+        )
     };
     let lines: Vec<Line> = app
         .issues

@@ -1693,9 +1693,10 @@ fn run_loop(
         if app.should_quit {
             break;
         }
-        // Wheel, `]` or a shorter recheck must not scroll the problems pane past its last line.
-        let last_issue = u16::try_from(app.issues.len().saturating_sub(1)).unwrap_or(u16::MAX);
-        app.warning_scroll = app.warning_scroll.min(last_issue);
+        // Wheel, `]` or a shorter recheck must not scroll the problems pane past its last page.
+        let rows = usize::from(app.issues_area.height.saturating_sub(2)).max(1);
+        let last_page = u16::try_from(app.issues.len().saturating_sub(rows)).unwrap_or(u16::MAX);
+        app.warning_scroll = app.warning_scroll.min(last_page);
         let selected = app.selected_path();
         if selected != app.info_path {
             app.info_scroll = 0;
